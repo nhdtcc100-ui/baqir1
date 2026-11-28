@@ -150,7 +150,7 @@ export const ProfileSettings: React.FC<ProfileSettingsProps> = ({ user, onUserUp
         {accountSheetId && (
           <div style={{ marginTop: '0.85rem', paddingTop: '0.8rem', borderTop: '1px dashed #bfdbfe' }}>
             <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#1e3a8a', marginBottom: '0.45rem' }}>
-              📲 تنزيل شيت حسابك على الهاتف مباشرة (Excel / PDF / مشاركة):
+              📲 تنزيل شيت حسابك على الهاتف مباشرة (Excel / PDF / CSV / مشاركة):
             </div>
             <DownloadSheetButtons
               sheetId={accountSheetId}

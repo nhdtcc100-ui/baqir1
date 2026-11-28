@@ -56,7 +56,8 @@ export function buildSafeExportFileName(
     .replace(/[^\w\u0621-\u064a-]+/g, '_')
     .replace(/^_+|_+$/g, '') || 'كوكل_شيت';
   const dateStr = new Date().toISOString().split('T')[0];
-  const slug = buildFilterFileSlug(filters);
+  // الفلترة تنطبق على Excel / PDF فقط — أما CSV فهو ملف كوكل شيت الأصلي دائماً
+  const slug = format === 'csv' ? '' : buildFilterFileSlug(filters);
   if (slug) {
     return `تقرير_${cleaned}_مفلتر_${slug}_${dateStr}.${format}`;
   }
@@ -122,7 +123,8 @@ async function fetchValidSheetBlob(
   url: string,
   mime: string,
   init?: RequestInit,
-  timeoutMs = 25000
+  timeoutMs = 25000,
+  minBytes = 64
 ): Promise<Blob | null> {
   try {
     const controller = new AbortController();
@@ -138,8 +140,37 @@ async function fetchValidSheetBlob(
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('text/html') || ct.includes('application/json')) return null;
     const buf = await res.arrayBuffer();
-    if (!buf || buf.byteLength < 64) return null;
+    if (!buf || buf.byteLength < minBytes) return null;
     return new Blob([buf], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * قراءة جدول كوكل شيت الأصلي كاملاً بدون فلترة عبر Apps Script (doGet) كمسار احتياطي لتصدير CSV عند تعذر الرابط العام
+ */
+async function fetchRawSheetCsvViaAppsScript(
+  webhookUrl: string,
+  spreadsheetId: string
+): Promise<Blob | null> {
+  if (!webhookUrl || !webhookUrl.startsWith('http')) return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    const sep = webhookUrl.includes('?') ? '&' : '?';
+    const url = `${webhookUrl}${sep}spreadsheetId=${encodeURIComponent(spreadsheetId)}&_t=${Date.now()}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal
+    }).finally(() => clearTimeout(timer));
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data || !Array.isArray(data.headers)) return null;
+    const rows = Array.isArray(data.rows) ? data.rows : [];
+    if (data.headers.length === 0 && rows.length === 0) return null;
+    return buildCsvBlobFromRows(data.headers, rows);
   } catch {
     return null;
   }
@@ -212,6 +243,7 @@ async function deliverBlobToPhoneOrDesktop(
   blob: Blob,
   fileName: string,
   mime: string,
+  format: SheetDownloadFormat,
   preferShare?: boolean,
   filtered = false,
   methodOverride?: SheetDownloadResult['method']
@@ -244,13 +276,18 @@ async function deliverBlobToPhoneOrDesktop(
   }
 
   triggerBlobDownload(blob, fileName);
+  const message =
+    format === 'csv'
+      ? `تم تنزيل ملف كوكل شيت الأصلي بصيغة CSV (${fileName}) بنجاح 📊`
+      : filtered
+        ? `تم تنزيل التقرير المفلتر الكامل (${fileName}) شاملاً جميع الأوراق و Pivot Tables بنفس التنسيق 📥`
+        : `تم تنزيل الشيت الكامل (${fileName}) شاملاً جميع الأوراق و Pivot Tables على جهازك بنجاح 📥`;
+
   return {
     method: methodOverride || 'google_blob',
     fileName,
     filtered,
-    message: filtered
-      ? `تم تنزيل التقرير المفلتر الكامل (${fileName}) شاملاً جميع الأوراق و Pivot Tables بنفس التنسيق 📥`
-      : `تم تنزيل الشيت الكامل (${fileName}) شاملاً جميع الأوراق و Pivot Tables على جهازك بنجاح 📥`
+    message
   };
 }
 
@@ -261,15 +298,16 @@ export async function downloadUserSheetToDevice(options: SheetDownloadOptions): 
     throw new Error('لا تملك أي قاعدة بيانات (صفحة كوكل شيت) مرتبطة بهذا الحساب.');
   }
 
-  const isFiltered = hasActiveWorkbookFilter(options.filters);
-  const fileName = buildSafeExportFileName(options.accountName, format, isFiltered ? options.filters : null);
+  // الفلترة تُطبَّق على ملف Excel / PDF فقط — تصدير CSV يُنزّل ملف كوكل شيت الخام دائماً دون فلترة
+  const applyFilter = format !== 'csv' && hasActiveWorkbookFilter(options.filters);
+  const fileName = buildSafeExportFileName(options.accountName, format, applyFilter ? options.filters : null);
   const mime = MIME_BY_FORMAT[format];
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('pharma_token') : null;
   const customBase = typeof localStorage !== 'undefined' ? localStorage.getItem('pharma_api_base') : null;
   const apiBase = (options.apiBase || customBase || '').replace(/\/$/, '');
   const webhookUrl = resolveWebhookUrlForDownload(options.webhookUrl);
 
-  if (format !== 'csv' && isFiltered) {
+  if (format !== 'csv' && applyFilter) {
     if (token && apiBase) {
       const proxyFilteredBlob = await fetchValidSheetBlob(
         `${apiBase}/sheets/export-filtered`,
@@ -290,13 +328,13 @@ export async function downloadUserSheetToDevice(options: SheetDownloadOptions): 
         65000
       );
       if (proxyFilteredBlob) {
-        return deliverBlobToPhoneOrDesktop(proxyFilteredBlob, fileName, mime, options.share, true, 'backend_blob');
+        return deliverBlobToPhoneOrDesktop(proxyFilteredBlob, fileName, mime, format, options.share, true, 'backend_blob');
       }
     }
 
     const scriptOut = await exportWorkbookViaAppsScript(webhookUrl, resolvedId, format, options.filters);
     if (scriptOut) {
-      return deliverBlobToPhoneOrDesktop(scriptOut.blob, fileName, mime, options.share, true, 'apps_script_blob');
+      return deliverBlobToPhoneOrDesktop(scriptOut.blob, fileName, mime, format, options.share, true, 'apps_script_blob');
     }
 
     throw new Error(
@@ -305,30 +343,39 @@ export async function downloadUserSheetToDevice(options: SheetDownloadOptions): 
   }
 
   const googleUrl = buildGoogleSheetExportUrl(resolvedId, format);
+  const googleFetchUrl = `${googleUrl}${googleUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
+  const minBlobBytes = format === 'csv' ? 4 : 64;
 
-  if (format === 'csv' && Array.isArray(options.fallbackRows)) {
-    const csvBlob = buildCsvBlobFromRows(options.fallbackHeaders || [], options.fallbackRows);
-    return deliverBlobToPhoneOrDesktop(csvBlob, fileName, MIME_BY_FORMAT.csv, options.share, isFiltered, 'csv_fallback');
-  }
-
-  const googleBlob = await fetchValidSheetBlob(googleUrl, mime);
+  // 1) تنزيل مباشر من Google Sheets (للـ CSV: الملف الخام الكامل؛ وللـ XLSX/PDF: المصنف الكامل عند عدم وجود فلتر)
+  const googleBlob = await fetchValidSheetBlob(googleFetchUrl, mime, undefined, 25000, minBlobBytes);
   if (googleBlob) {
-    return deliverBlobToPhoneOrDesktop(googleBlob, fileName, mime, options.share, false, 'google_blob');
+    return deliverBlobToPhoneOrDesktop(googleBlob, fileName, mime, format, options.share, false, 'google_blob');
   }
 
+  // 2) وسيط الباكند الآمن (عند تعذر الوصول العام أو قيود CORS)
   if (token && apiBase) {
     const proxyUrl = `${apiBase}/sheets/export?format=${format}&sheetId=${encodeURIComponent(resolvedId)}&name=${encodeURIComponent(options.accountName || 'sheet')}`;
-    const proxyBlob = await fetchValidSheetBlob(proxyUrl, mime, { headers: { Authorization: `Bearer ${token}` } }, 25000);
+    const proxyBlob = await fetchValidSheetBlob(proxyUrl, mime, { headers: { Authorization: `Bearer ${token}` } }, 25000, minBlobBytes);
     if (proxyBlob) {
-      return deliverBlobToPhoneOrDesktop(proxyBlob, fileName, mime, options.share, false, 'backend_blob');
+      return deliverBlobToPhoneOrDesktop(proxyBlob, fileName, mime, format, options.share, false, 'backend_blob');
     }
   }
 
-  if (format !== 'csv') {
+  // 3) Apps Script: لـ CSV يقرأ جدول كوكل شيت الخام كاملاً عبر doGet؛ ولـ XLSX/PDF يصدر المصنف الكامل عبر export_workbook
+  if (format === 'csv') {
+    const rawCsvBlob = await fetchRawSheetCsvViaAppsScript(webhookUrl, resolvedId);
+    if (rawCsvBlob) {
+      return deliverBlobToPhoneOrDesktop(rawCsvBlob, fileName, MIME_BY_FORMAT.csv, format, options.share, false, 'apps_script_blob');
+    }
+    if (Array.isArray(options.fallbackRows) && options.fallbackRows.length > 0) {
+      const csvBlob = buildCsvBlobFromRows(options.fallbackHeaders || [], options.fallbackRows);
+      return deliverBlobToPhoneOrDesktop(csvBlob, fileName, MIME_BY_FORMAT.csv, format, options.share, false, 'csv_fallback');
+    }
+  } else {
     try {
       const scriptOut = await exportWorkbookViaAppsScript(webhookUrl, resolvedId, format, null);
       if (scriptOut) {
-        return deliverBlobToPhoneOrDesktop(scriptOut.blob, fileName, mime, options.share, false, 'apps_script_blob');
+        return deliverBlobToPhoneOrDesktop(scriptOut.blob, fileName, mime, format, options.share, false, 'apps_script_blob');
       }
     } catch {
       // المتابعة للرابط المباشر
@@ -348,6 +395,9 @@ export async function downloadUserSheetToDevice(options: SheetDownloadOptions): 
     method: 'direct_link',
     fileName,
     filtered: false,
-    message: `تم فتح رابط تنزيل الشيت الكامل (${fileName}) عبر متصفح الهاتف 📲`
+    message:
+      format === 'csv'
+        ? `تم فتح رابط تنزيل ملف كوكل شيت الأصلي بصيغة CSV (${fileName}) عبر المتصفح 📊`
+        : `تم فتح رابط تنزيل الشيت الكامل (${fileName}) عبر متصفح الهاتف 📲`
   };
 }

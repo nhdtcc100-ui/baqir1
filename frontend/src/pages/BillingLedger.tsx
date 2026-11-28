@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { User, Invoice, Pharmacy } from '../types';
 import {
-  FileText, Download, CheckCircle2, AlertCircle, RefreshCw,
+  FileText, CheckCircle2, AlertCircle, RefreshCw,
   Eye, Filter, Calendar, Building2, Gift, Search, X, Check, Clock, Trash2, Edit3, Plus, Copy
 } from 'lucide-react';
 import { api } from '../services/api';
@@ -10,7 +10,7 @@ import { DownloadSheetButtons } from '../components/DownloadSheetButtons';
 import { GlobalFilterBar } from '../components/GlobalFilterBar';
 import { resolveAccountSheetId } from '../utils/sheetDownload';
 import { useReportFilter } from '../context/ReportFilterContext';
-import { filterInvoicesByReportFilter, buildFilterFileSlug } from '../utils/monthFilter';
+import { filterInvoicesByReportFilter } from '../utils/monthFilter';
 import { detectLocalInvoiceDuplicates } from '../utils/duplicateDetector';
 import { detectAreaFromText } from '../utils/invoiceTableParser';
 import { autoDetectDosageForm, getDosageFormBadgeColor } from './BatchReviewTable';
@@ -38,7 +38,7 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
   onAddInvoice,
   onRefresh
 }) => {
-  const { filter, hasActiveFilter } = useReportFilter();
+  const { filter } = useReportFilter();
   const [sheetActionNotice, setSheetActionNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Selected Invoice for Full Details & Line Items Modal
@@ -224,35 +224,6 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
   const pendingSales = filteredInvoices.filter(i => i.status === 'pending_review').reduce((s, i) => s + Number(i.total_sales_amount || 0), 0);
   const totalBonusPieces = filteredInvoices.reduce((s, i) => s + Number(i.total_bonus_count || 0), 0);
 
-  const handleExportCSV = () => {
-    const headers = ['رقم الفاتورة', 'الصيدلية', 'المنطقة / المكان', 'المدينة / المحافظة', 'المندوب', 'التاريخ', 'المبلغ (د.ع)', 'القطع', 'البونص', 'الحالة', 'سبب الرفض'];
-    const rows = filteredInvoices.map(i => [
-      i.invoice_number || '',
-      `"${i.pharmacy_name || ''}"`,
-      `"${i.pharmacy_area || (i as any).area || ''}"`,
-      `"${i.pharmacy_city || 'بغداد'}"`,
-      `"${i.rep_name || ''}"`,
-      i.invoice_date,
-      i.total_sales_amount,
-      i.total_pieces_count,
-      i.total_bonus_count,
-      i.status === 'approved' ? 'معتمدة' : i.status === 'rejected' ? 'مرفوضة' : 'قيد المراجعة',
-      `"${i.rejection_reason || ''}"`
-    ]);
-
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    const slug = buildFilterFileSlug(filter);
-    const fileLabel = slug ? `تقرير_الفواتير_مفلتر_${slug}_${new Date().toISOString().split('T')[0]}.csv` : `تقرير_الفواتير_والمبيعات_${new Date().toISOString().split('T')[0]}.csv`;
-    link.setAttribute('download', fileLabel);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
   const handleConfirmReject = () => {
     if (!rejectingInvoiceId) return;
     if (!rejectionReason.trim()) {
@@ -318,10 +289,6 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
               <span>إضافة فاتورة جديدة</span>
             </button>
           )}
-          <button onClick={handleExportCSV} className="btn-clay btn-secondary" title="تصدير سريع لجدول الفواتير بصيغة CSV">
-            <Download size={18} />
-            <span>{hasActiveFilter ? 'CSV سريع (مفلتر)' : 'CSV سريع'}</span>
-          </button>
           {resolveAccountSheetId(user) && (
             <DownloadSheetButtons
               sheetId={resolveAccountSheetId(user)}

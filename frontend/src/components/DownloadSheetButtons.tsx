@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, FileSpreadsheet, FileText, Share2, RefreshCw } from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, Share2, RefreshCw, Table } from 'lucide-react';
 import {
   downloadUserSheetToDevice,
   canShareFilesOnDevice,
@@ -64,7 +64,8 @@ export const DownloadSheetButtons: React.FC<DownloadSheetButtonsProps> = ({
         accountName,
         format,
         share,
-        filters: resolvedFilters,
+        // الفلترة تنطبق على Excel و PDF فقط — أما تصدير CSV فيجلب ملف كوكل شيت الخام كاملاً
+        filters: format === 'csv' ? null : resolvedFilters,
         apiBase: getApiBase(),
         fallbackHeaders,
         fallbackRows
@@ -127,6 +128,18 @@ export const DownloadSheetButtons: React.FC<DownloadSheetButtonsProps> = ({
             {busyKey === 'xlsx-share' ? <RefreshCw size={12} className="animate-spin" /> : <Share2 size={12} />}
           </button>
         )}
+        {/* زر CSV كوكل شيت الخام — يُنزّل البيانات مباشرة بصيغة CSV بدون فلترة Apps Script */}
+        <button
+          type="button"
+          onClick={() => runDownload('csv', false)}
+          disabled={Boolean(busyKey)}
+          className="btn-clay btn-secondary btn-sm"
+          style={{ padding: '0.26rem 0.55rem', fontSize: '0.73rem', fontWeight: 700, color: '#6b21a8', borderColor: '#d8b4fe', background: '#faf5ff' }}
+          title="تنزيل كوكل شيت الخام بصيغة CSV مباشرة من Google Sheets"
+        >
+          {busyKey === 'csv-dl' ? <RefreshCw size={12} className="animate-spin" /> : <Table size={12} />}
+          <span>CSV</span>
+        </button>
       </div>
     );
   }
@@ -183,10 +196,23 @@ export const DownloadSheetButtons: React.FC<DownloadSheetButtonsProps> = ({
             <span>{isFiltered ? '📲 مشاركة المفلتر' : '📲 مشاركة / حفظ بالملفات'}</span>
           </button>
         )}
+
+        {/* زر CSV كوكل شيت الخام ─ يُنزّل ملف كوكل شيت نفسه كاملاً بدون فلترة */}
+        <button
+          type="button"
+          onClick={() => runDownload('csv', false)}
+          disabled={Boolean(busyKey)}
+          className="btn-clay btn-secondary btn-sm"
+          style={{ fontWeight: 800, background: '#faf5ff', color: '#6b21a8', borderColor: '#d8b4fe' }}
+          title="تصدير ملف كوكل شيت الأصلي بصيغة CSV مباشرة (الجدول الفعلي الكامل بدون فلترة أو تلخيص مبيعات)"
+        >
+          {busyKey === 'csv-dl' ? <RefreshCw size={15} className="animate-spin" /> : <Table size={15} />}
+          <span>{busyKey === 'csv-dl' ? 'جارِ تنزيل CSV...' : '📊 تصدير تقرير CSV (ملف كوكل شيت)'}</span>
+        </button>
       </div>
       {isFiltered && (
         <div style={{ fontSize: '0.73rem', color: '#1e40af', fontWeight: 700 }}>
-          🎯 التصدير سيشمل الفلتر النشط فقط ({filterTag}) بكامل تبويبات كوكل شيت وجداول Pivot Tables دون ظهور البيانات المستبعدة.
+          🎯 الفلتر النشط ({filterTag}) يُطبَّق على ملف Excel و PDF فقط (مع جميع الأوراق و Pivot Tables) — بينما تصدير CSV يُنزّل ملف كوكل شيت الأصلي كاملاً دون فلترة.
         </div>
       )}
     </div>

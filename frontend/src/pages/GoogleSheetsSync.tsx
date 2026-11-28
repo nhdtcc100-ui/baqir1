@@ -2,10 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { api, getPendingSheetsOutbox, getCurrentUser } from '../services/api';
 import { Invoice, Pharmacy } from '../types';
 import {
-  filterSheetRowsByReportFilter,
-  buildFilterFileSlug
+  filterSheetRowsByReportFilter
 } from '../utils/monthFilter';
-import { buildCsvBlobFromRows, triggerBlobDownload } from '../utils/sheetDownload';
 import { GlobalFilterBar } from '../components/GlobalFilterBar';
 import { useReportFilter } from '../context/ReportFilterContext';
 import {
@@ -27,7 +25,7 @@ interface GoogleSheetsSyncProps {
 }
 
 export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ invoices = [], pharmacies = [], onDataChanged }) => {
-  const { filter, hasActiveFilter } = useReportFilter();
+  const { filter } = useReportFilter();
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -434,7 +432,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ invoices = [
               📲 تنزيل شيت حسابك على الهاتف ({getCurrentUser()?.full_name || 'حسابي'})
             </div>
             <div style={{ fontSize: '0.76rem', color: '#047857', marginTop: 2 }}>
-              نزّل ملف كوكل شيت الخاص بك بجميع أوراقه بصيغة Excel أو PDF أو شاركه مباشرة إلى ملفات الهاتف والواتساب.
+              نزّل ملف كوكل شيت الخاص بك بجميع أوراقه بصيغة Excel أو PDF (يدعم الفلترة النشطة + Pivot Tables) أو CSV كوكل شيت الخام أو شاركه للهاتف.
             </div>
           </div>
           <DownloadSheetButtons
@@ -444,7 +442,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ invoices = [
             accountName={getCurrentUser()?.full_name}
             filters={filter}
             fallbackHeaders={dynamicHeaders}
-            fallbackRows={filteredRows}
+            fallbackRows={rows}
             onSuccess={msg => { setError(null); setSuccessMsg(msg); }}
             onError={msg => { setSuccessMsg(null); setError(msg); }}
           />
@@ -796,27 +794,19 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ invoices = [
           </div>
 
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            {hasActiveFilter && (
-              <button
-                onClick={() => {
-                  const slug = buildFilterFileSlug(filter) || 'filtered';
-                  const headers = dynamicHeaders.length > 0 ? dynamicHeaders : ['رقم الفاتورة','تاريخ الفاتورة','الصيدلية'];
-                  const csvRows = filteredRows.map(r => {
-                    if (Array.isArray(r.cells) && r.cells.length > 0) return r.cells;
-                    return headers.map((_h, i) => {
-                      const vals = [r.invoice_number, r.invoice_date, r.warehouse_name, r.pharmacy_name, r.area, r.city, r.product_name, r.dosage_form, r.quantity, r.unit_price, r.bonus_quantity, r.line_total, r.total_invoice, r.rep_name, r.status, r.timestamp];
-                      return vals[i] ?? '';
-                    });
-                  });
-                  const blob = buildCsvBlobFromRows(headers, csvRows);
-                  triggerBlobDownload(blob, `جدول_مفلتر_${slug}_${new Date().toISOString().split('T')[0]}.csv`);
-                }}
-                className="btn-clay btn-secondary btn-sm"
-                style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 800, fontSize: '0.78rem', color: '#059669', borderColor: '#059669' }}
-                title="تنزيل الصفوف الظاهرة بالجدول فقط كملف CSV سريع"
-              >
-                <DownloadCloud size={14} /> CSV سريع للمفلتر
-              </button>
+            {(config?.sheet_id || resolveAccountSheetId(getCurrentUser())) && (
+              <DownloadSheetButtons
+                compact
+                sheetId={config?.sheet_id || resolveAccountSheetId(getCurrentUser())}
+                sheetUrl={config?.sheet_url || getCurrentUser()?.sheet_url}
+                webhookUrl={config?.webhook_url}
+                accountName={getCurrentUser()?.full_name}
+                filters={filter}
+                fallbackHeaders={dynamicHeaders}
+                fallbackRows={rows}
+                onSuccess={msg => { setError(null); setSuccessMsg(msg); }}
+                onError={msg => { setSuccessMsg(null); setError(msg); }}
+              />
             )}
           </div>
         </div>
