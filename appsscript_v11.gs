@@ -2153,10 +2153,5 @@ function testRun() {
     setupSheet(adminSheet);
     try { fixAdminAreaPivotIfNeeded(getTargetSpreadsheet(SPREADSHEET_ID), adminSheet); } catch (e) {}
   }
-  try { DriveApp.getRootFolder().getName(); } catch (dErr) {}
-  try {
-    var tk = ScriptApp.getOAuthToken();
-    if (tk) UrlFetchApp.fetch('https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=' + encodeURIComponent(tk), { muteHttpExceptions: true });
-  } catch (oErr) {}
-  Logger.log('تم التحقق من الجداول والصلاحيات (Drive + Export + Pivot) والترقية بنجاح (v' + SCRIPT_VERSION + ').');
+  Logger.log('تم التحقق من الجداول والصلاحيات والترقية بنجاح (v' + SCRIPT_VERSION + ').');
 }
