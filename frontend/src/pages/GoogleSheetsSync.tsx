@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api, getPendingSheetsOutbox, getCurrentUser } from '../services/api';
-import { buildMonthChips, toggleMonth, filterRowsByMonths } from '../utils/monthFilter';
+import { Invoice, Pharmacy } from '../types';
+import {
+  filterSheetRowsByReportFilter,
+  buildFilterFileSlug
+} from '../utils/monthFilter';
 import { buildCsvBlobFromRows, triggerBlobDownload } from '../utils/sheetDownload';
+import { GlobalFilterBar } from '../components/GlobalFilterBar';
+import { useReportFilter } from '../context/ReportFilterContext';
 import {
   FileSpreadsheet, ExternalLink, RefreshCw, UploadCloud,
   CheckCircle2, AlertCircle, Copy, Check, Settings,
@@ -15,10 +21,13 @@ import { DownloadSheetButtons } from '../components/DownloadSheetButtons';
 import { resolveAccountSheetId } from '../utils/sheetDownload';
 
 interface GoogleSheetsSyncProps {
+  invoices?: Invoice[];
+  pharmacies?: Pharmacy[];
   onDataChanged?: () => void;
 }
 
-export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChanged }) => {
+export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ invoices = [], pharmacies = [], onDataChanged }) => {
+  const { filter, hasActiveFilter } = useReportFilter();
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -45,8 +54,6 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
 
   const [webhookInput, setWebhookInput] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedSheetMonths, setSelectedSheetMonths] = useState<Set<number>>(new Set());
   const [showCodeGuide, setShowCodeGuide] = useState(false);
   const [outboxCount, setOutboxCount] = useState(() => getPendingSheetsOutbox().length);
   const [skippedNotices, setSkippedNotices] = useState<Array<{ id?: string; invoice_number: string; pharmacy_name: string; invoice_date: string; reason: string }>>([]);
@@ -209,7 +216,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
         setScriptOutdated(true);
         setShowCodeGuide(true);
         throw new Error(
-          `السكربت المنشور على شيت الأدمن هو الإصدار (v${verStatus.scriptVersion}) ولا يدعم استنساخ الأوراق و Pivot Tables. انسخ كود v10 أدناه ثم Apps Script ← Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy.`
+          `السكربت المنشور على شيت الأدمن هو الإصدار (v${verStatus.scriptVersion}) ولا يدعم استنساخ الأوراق و Pivot Tables. انسخ كود v11 أدناه ثم Apps Script ← Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy.`
         );
       }
       const res = await api.adminSyncTemplateToAllSheets();
@@ -298,26 +305,10 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
 
   const rowsWithIndex = useMemo(() => rows.map((row, rowIndex) => ({ row, rowIndex })), [rows]);
 
-  const filteredRowsWithIndex = rowsWithIndex.filter(({ row: r }) => {
-    if (selectedSheetMonths.size > 0) {
-      const dateStr = String(r.invoice_date || '').split('T')[0];
-      const monthNum = parseInt((dateStr.split('-')[1] || '0'), 10);
-      if (!monthNum || !selectedSheetMonths.has(monthNum)) return false;
-    }
-    if (!searchTerm.trim()) return true;
-    const s = searchTerm.toLowerCase();
-    const cellMatch = Array.isArray(r.cells) && r.cells.some((c: any) => String(c || '').toLowerCase().includes(s));
-    return (
-      cellMatch ||
-      (r.invoice_number && String(r.invoice_number).toLowerCase().includes(s)) ||
-      (r.pharmacy_name && String(r.pharmacy_name).toLowerCase().includes(s)) ||
-      (r.product_name && String(r.product_name).toLowerCase().includes(s)) ||
-      (r.warehouse_name && String(r.warehouse_name).toLowerCase().includes(s)) ||
-      (r.rep_name && String(r.rep_name).toLowerCase().includes(s)) ||
-      (r.area && String(r.area).toLowerCase().includes(s)) ||
-      (r.dosage_form && String(r.dosage_form).toLowerCase().includes(s))
-    );
-  });
+  const filteredRowsWithIndex = useMemo(() => {
+    const allowedSet = new Set(filterSheetRowsByReportFilter(rows, filter));
+    return rowsWithIndex.filter(({ row }) => allowedSet.has(row));
+  }, [rowsWithIndex, rows, filter]);
   const filteredRows = filteredRowsWithIndex.map(x => x.row);
 
   const totalValue = filteredRows.reduce((sum, r) => sum + (Number(r.line_total) || 0), 0);
@@ -449,9 +440,11 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
           <DownloadSheetButtons
             sheetId={config?.sheet_id || resolveAccountSheetId(getCurrentUser())}
             sheetUrl={config?.sheet_url || getCurrentUser()?.sheet_url}
+            webhookUrl={config?.webhook_url}
             accountName={getCurrentUser()?.full_name}
+            filters={filter}
             fallbackHeaders={dynamicHeaders}
-            fallbackRows={rows}
+            fallbackRows={filteredRows}
             onSuccess={msg => { setError(null); setSuccessMsg(msg); }}
             onError={msg => { setSuccessMsg(null); setError(msg); }}
           />
@@ -464,10 +457,10 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
             <div style={{ flex: '1 1 280px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#991b1b', fontWeight: 900, fontSize: '0.96rem', marginBottom: 4 }}>
                 <AlertTriangle size={20} style={{ color: '#dc2626', flexShrink: 0 }} />
-                <span>تنبيه هام: يلزم تحديث كود Google Apps Script إلى الإصدار 10 (v10){liveScriptVersion ? ` — النسخة الحية الآن: v${liveScriptVersion}` : ''} لتوحيد الأعمدة و Pivot Tables</span>
+                <span>تنبيه هام: يلزم تحديث كود Google Apps Script إلى الإصدار 11 (v11){liveScriptVersion ? ` — النسخة الحية الآن: v${liveScriptVersion}` : ''} للفلترة الشاملة وتصدير Excel + Pivot Tables</span>
               </div>
               <div style={{ fontSize: '0.8rem', color: '#7f1d1d', lineHeight: 1.65 }}>
-                لضمان توحيد العمود <strong>E = المنطقة / المكان</strong> قبل العمود <strong>F = المدينة / المحافظة</strong> واستنساخ أوراق و Pivot Tables الأدمن لكل شيت ببياناته الخاصة: انسخ الكود الجديد (v10) ← الصقه في <strong>Extensions ← Apps Script</strong> (شيت الأدمن المركزي) ← <strong>Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy</strong> ثم اضغط «إصلاح الأعمدة وتلوين الشيت الآن».
+                لضمان توحيد العمود <strong>E = المنطقة / المكان</strong>، استنساخ Pivot Tables، وتطبيق الفلتر في كوكل شيت على جميع التبويبات مع تصدير Excel/PDF مفلتر بالكامل: انسخ كود <strong>v11</strong> ← الصقه في <strong>Extensions ← Apps Script</strong> ← شغّل <code>testRun</code> للموافقة على الصلاحيات ← <strong>Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy</strong>.
               </div>
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -478,7 +471,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
                 style={{ fontWeight: 800, background: '#dc2626', borderColor: '#b91c1c' }}
               >
                 {copiedCode ? <Check size={15} /> : <Copy size={15} />}
-                {copiedCode ? 'تم نسخ كود v10!' : 'نسخ كود Apps Script v10 📋'}
+                {copiedCode ? 'تم نسخ كود v11!' : 'نسخ كود Apps Script v11 📋'}
               </button>
               <button
                 type="button"
@@ -781,6 +774,15 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
         </div>
       )}
 
+      {/* Unified Global Filter Bar + Apply directly to Google Sheet & All Pivot Tables */}
+      <GlobalFilterBar
+        invoices={invoices}
+        sheetRows={rows}
+        pharmacies={pharmacies}
+        onSheetFilterApplied={r => { setError(null); setSuccessMsg(r.message); }}
+        onSheetFilterError={msg => { setSuccessMsg(null); setError(msg); }}
+      />
+
       {/* Main Live Data Table — ALL Columns, Fit to Column & Fit to Row */}
       <div className="card" style={{ padding: '1.15rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
@@ -794,10 +796,10 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
           </div>
 
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            {selectedSheetMonths.size > 0 && (
+            {hasActiveFilter && (
               <button
                 onClick={() => {
-                  const monthLabels = Array.from(selectedSheetMonths).sort((a, b) => a - b).map(m => ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'][m - 1]).join('_');
+                  const slug = buildFilterFileSlug(filter) || 'filtered';
                   const headers = dynamicHeaders.length > 0 ? dynamicHeaders : ['رقم الفاتورة','تاريخ الفاتورة','الصيدلية'];
                   const csvRows = filteredRows.map(r => {
                     if (Array.isArray(r.cells) && r.cells.length > 0) return r.cells;
@@ -807,68 +809,17 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
                     });
                   });
                   const blob = buildCsvBlobFromRows(headers, csvRows);
-                  triggerBlobDownload(blob, `فواتير_مفلترة_${monthLabels}_${new Date().toISOString().split('T')[0]}.csv`);
+                  triggerBlobDownload(blob, `جدول_مفلتر_${slug}_${new Date().toISOString().split('T')[0]}.csv`);
                 }}
                 className="btn-clay btn-secondary btn-sm"
                 style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 800, fontSize: '0.78rem', color: '#059669', borderColor: '#059669' }}
-                title="تنزيل الصفوف المفلترة فقط كـ CSV"
+                title="تنزيل الصفوف الظاهرة بالجدول فقط كملف CSV سريع"
               >
-                <DownloadCloud size={14} /> تنزيل المفلتر CSV
+                <DownloadCloud size={14} /> CSV سريع للمفلتر
               </button>
             )}
-            <div style={{ position: 'relative', width: 'min(100%, 280px)' }}>
-              <Search size={16} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--gray-400)' }} />
-              <input
-                type="text"
-                className="clay-input"
-                placeholder="بحث في كافة أعمدة كوكل شيت..."
-                style={{ width: '100%', paddingRight: '2rem', fontSize: '0.82rem' }}
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-              />
-            </div>
           </div>
         </div>
-
-        {/* Month filter chips for Sheet */}
-        {rows.length > 0 && (() => {
-          const chips = buildMonthChips(rows.map(r => r.invoice_date));
-          if (chips.length === 0) return null;
-          return (
-            <div style={{ marginBottom: '0.75rem', display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.78rem', color: 'var(--gray-500)', fontWeight: 700 }}>📅 فلترة الشهر:</span>
-              <button
-                onClick={() => setSelectedSheetMonths(new Set())}
-                style={{
-                  padding: '0.22rem 0.65rem', borderRadius: 20,
-                  border: `1.5px solid ${selectedSheetMonths.size === 0 ? 'var(--primary)' : 'var(--gray-200)'}`,
-                  background: selectedSheetMonths.size === 0 ? 'var(--primary)' : 'white',
-                  color: selectedSheetMonths.size === 0 ? 'white' : 'var(--gray-600)',
-                  fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer'
-                }}
-              >الكل</button>
-              {chips.map(({ month, label, count }) => {
-                const active = selectedSheetMonths.has(month);
-                return (
-                  <button key={month}
-                    onClick={() => setSelectedSheetMonths(prev => toggleMonth(prev, month))}
-                    style={{
-                      padding: '0.22rem 0.65rem', borderRadius: 20,
-                      border: `1.5px solid ${active ? 'var(--primary)' : 'var(--gray-200)'}`,
-                      background: active ? '#eff6ff' : 'white',
-                      color: active ? 'var(--primary)' : 'var(--gray-600)',
-                      fontWeight: active ? 800 : 600, fontSize: '0.78rem', cursor: 'pointer',
-                      display: 'flex', alignItems: 'center', gap: 4
-                    }}
-                  >
-                    {label}
-                    <span style={{ background: active ? 'var(--primary)' : 'var(--gray-200)', color: active ? 'white' : 'var(--gray-600)', borderRadius: 10, padding: '0 5px', fontSize: '0.7rem', fontWeight: 800 }}>{count}</span>
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })()}
 
         {loading ? (
           <div style={{ textAlign: 'center', padding: '3rem' }}>

@@ -4,6 +4,7 @@ import { FloatingModal } from '../components/FloatingModal';
 import { AdminSheetUser, ADMIN_SHEET_URL, DEFAULT_APPS_SCRIPT_URL, DEFAULT_INVOICE_SHEET_ID, extractGoogleSheetId, isBaqerAdmin, extractSharedGeminiKey } from '../utils/adminUsersSheet';
 import { APPS_SCRIPT_V2_CODE, APPS_SCRIPT_THIN_WRAPPER } from '../utils/appsScriptTemplate';
 import { DownloadSheetButtons } from '../components/DownloadSheetButtons';
+import { useReportFilterOptional } from '../context/ReportFilterContext';
 import {
   Users, Plus, RefreshCw, ExternalLink, ShieldCheck,
   AlertCircle, CheckCircle2, Copy, Check, FileSpreadsheet,
@@ -33,6 +34,8 @@ export const UsersManagement: React.FC = () => {
   const [templateSyncResults, setTemplateSyncResults] = useState<Array<{ repName: string; sheetId: string; sheetName?: string; ok: boolean; tabsCount: number; pivotsCount: number; tabNames?: string[]; errorDetails?: string }>>([]);
   const [unifyingWebhook, setUnifyingWebhook] = useState(false);
   const [copiedThinWrapper, setCopiedThinWrapper] = useState(false);
+  const [applyGlobalFilterToReps, setApplyGlobalFilterToReps] = useState(false);
+  const filterCtx = useReportFilterOptional();
 
   // Add Modal
   const [showAddModal, setShowAddModal] = useState(false);
@@ -132,7 +135,7 @@ export const UsersManagement: React.FC = () => {
         setAdminScriptOutdated(true);
         setShowScriptCode(true);
         throw new Error(
-          `السكربت المنشور حالياً على شيت الأدمن هو الإصدار (v${verStatus.scriptVersion}) ولا يدعم استنساخ الأوراق و Pivot Tables. انسخ كود v10 أدناه ثم Apps Script ← Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy ثم أعد المحاولة.`
+          `السكربت المنشور حالياً على شيت الأدمن هو الإصدار (v${verStatus.scriptVersion}) ولا يدعم استنساخ الأوراق و Pivot Tables. انسخ كود v11 أدناه ثم Apps Script ← Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy ثم أعد المحاولة.`
         );
       }
 
@@ -385,10 +388,10 @@ export const UsersManagement: React.FC = () => {
             <div style={{ flex: '1 1 280px' }}>
               <div style={{ fontWeight: 900, color: '#92400e', fontSize: '0.94rem', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <AlertTriangle size={18} style={{ color: '#d97706' }} />
-                ترقية سكربت الأدمن المركزي إلى الإصدار 10 (v10){liveScriptVersion ? ` — النسخة الحية الآن: v${liveScriptVersion}` : ''}
+                ترقية سكربت الأدمن المركزي إلى الإصدار 11 (v11){liveScriptVersion ? ` — النسخة الحية الآن: v${liveScriptVersion}` : ''}
               </div>
               <div style={{ fontSize: '0.78rem', color: '#78350f', marginTop: 4, lineHeight: 1.55 }}>
-                الإصدار <strong>v10</strong> مطلوب لتفعيل استنساخ أوراق و Pivot Tables الأدمن لجميع المندوبين (ببيانات كل مندوب الخاصة) وتوحيد عمود D. عند النشر في Google Apps Script تأكد من اختيار: <strong>Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy</strong>.
+                الإصدار <strong>v11</strong> مطلوب لتفعيل الفلترة الشاملة لجميع الأوراق و Pivot Tables وتصدير ملفات Excel/PDF مفلترة بالكامل إضافة لاستنساخ قوالب الأدمن. الصق كود <strong>v11</strong> في Apps Script ← شغّل <code>testRun</code> للموافقة على صلاحيات Drive/Export ← <strong>Deploy ← Manage deployments ← Edit ← Version: New version ← Deploy</strong>.
               </div>
             </div>
             <button
@@ -398,7 +401,7 @@ export const UsersManagement: React.FC = () => {
               style={{ fontWeight: 800, background: '#d97706', borderColor: '#b45309' }}
             >
               {copiedScript ? <Check size={15} /> : <Copy size={15} />}
-              {copiedScript ? 'تم نسخ كود v10!' : 'نسخ كود Apps Script v10'}
+              {copiedScript ? 'تم نسخ كود v11!' : 'نسخ كود Apps Script v11'}
             </button>
           </div>
         </div>
@@ -410,7 +413,7 @@ export const UsersManagement: React.FC = () => {
           <div style={{ flex: '1 1 280px' }}>
             <h4 style={{ fontWeight: 800, margin: '0 0 0.25rem 0', color: '#0c4a6e', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Sparkles size={18} style={{ color: '#0284c7' }} />
-              توحيد القوالب (Pivot Tables) والسكربت المركزي لجميع الشيتات (v10)
+              توحيد القوالب (Pivot Tables) والسكربت المركزي لجميع الشيتات (v11)
             </h4>
             <p style={{ fontSize: '0.78rem', color: '#0369a1', margin: 0, lineHeight: 1.55 }}>
               أي ورقة أو Pivot Table تعدّه في شيت الأدمن يمكنك استنساخه لجميع المندوبين بضغطة واحدة بحيث يقرأ كل Pivot Table من <strong>فواتير ذلك المندوب فقط</strong> دون خلط البيانات.
@@ -528,6 +531,16 @@ export const UsersManagement: React.FC = () => {
               الأعمدة الحقيقية: A: الاسم | B: الرمز السري | C: صفحة كوكل شيت | D: اي بي اي سكربت | E: اي بي اي جمناي
             </span>
           </div>
+          {filterCtx?.hasActiveFilter && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.77rem', fontWeight: 800, color: '#1e40af', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '0.35rem 0.7rem', borderRadius: 10, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={applyGlobalFilterToReps}
+                onChange={e => setApplyGlobalFilterToReps(e.target.checked)}
+              />
+              <span>تطبيق الفلتر النشط عند تنزيل شيت أي مندوب</span>
+            </label>
+          )}
         </div>
 
         {loading ? (
@@ -603,7 +616,9 @@ export const UsersManagement: React.FC = () => {
                               compact
                               sheetId={u.sheet_id}
                               sheetUrl={u.sheet_url}
+                              webhookUrl={u.webhook_url}
                               accountName={u.full_name}
+                              ignoreGlobalFilter={!applyGlobalFilterToReps}
                               onSuccess={msg => { setError(null); setSuccessMsg(msg); }}
                               onError={msg => { setSuccessMsg(null); setError(msg); }}
                             />
@@ -691,7 +706,7 @@ export const UsersManagement: React.FC = () => {
             className="btn-clay btn-secondary btn-sm"
             style={{ fontWeight: 700 }}
           >
-            <Sparkles size={14} /> {showScriptCode ? 'إخفاء كود v10' : 'عرض كود Apps Script v10'}
+            <Sparkles size={14} /> {showScriptCode ? 'إخفاء كود v11' : 'عرض كود Apps Script v11'}
           </button>
         </form>
 
@@ -699,11 +714,11 @@ export const UsersManagement: React.FC = () => {
           <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 12, padding: '1rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
               <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#1e293b' }}>
-                الصق هذا الكود في شيت الأدمن (Extensions ← Apps Script) ثم Deploy ← Manage deployments ← Edit ← New version
+                الصق هذا الكود في شيت الأدمن (Extensions ← Apps Script) ← شغّل <code>testRun</code> ثم Deploy ← Manage deployments ← Edit ← New version
               </span>
               <button type="button" onClick={handleCopyScript} className="btn-clay btn-primary btn-sm" style={{ fontWeight: 700 }}>
                 {copiedScript ? <Check size={14} /> : <Copy size={14} />}
-                {copiedScript ? 'تم النسخ!' : 'نسخ الكود المركزي v10 بالكامل'}
+                {copiedScript ? 'تم النسخ!' : 'نسخ الكود المركزي v11 بالكامل'}
               </button>
             </div>
             <pre style={{

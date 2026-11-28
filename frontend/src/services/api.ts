@@ -1014,21 +1014,21 @@ function mapGvizTableRows(parsed: any): { headers: string[]; rows: any[] } {
   const has16Schema = areaColFound >= 0 && dosageColFound >= 0;
   const colIdx = {
     invoice_number: findCol(['رقم الفاتور'], 0),
-    invoice_date:   findCol(['تاريخ الفاتور'], 1),
+    invoice_date: findCol(['تاريخ الفاتور'], 1),
     warehouse_name: findCol(['المذخر'], 2),
-    pharmacy_name:  findCol(['اسم الصيدلي'], 3),
-    city:           cityColFound >= 0 ? cityColFound : 4,
-    area:           areaColFound >= 0 ? areaColFound : -1,
-    product_name:   findCol(['اسم الماد', 'الماده الدوائي'], has16Schema ? 6 : 5),
-    dosage_form:    dosageColFound >= 0 ? dosageColFound : -1,
-    quantity:       findCol(['الكمي'], has16Schema ? 8 : 6),
-    unit_price:     findCol(['سعر المفرد'], has16Schema ? 9 : 7),
+    pharmacy_name: findCol(['اسم الصيدلي'], 3),
+    city: cityColFound >= 0 ? cityColFound : 4,
+    area: areaColFound >= 0 ? areaColFound : -1,
+    product_name: findCol(['اسم الماد', 'الماده الدوائي'], has16Schema ? 6 : 5),
+    dosage_form: dosageColFound >= 0 ? dosageColFound : -1,
+    quantity: findCol(['الكمي'], has16Schema ? 8 : 6),
+    unit_price: findCol(['سعر المفرد'], has16Schema ? 9 : 7),
     bonus_quantity: findCol(['البونص'], has16Schema ? 10 : 8),
-    line_total:     findCol(['المجموع'], has16Schema ? 11 : 9),
-    total_invoice:  findCol(['صافي الفاتور'], has16Schema ? 12 : 10),
-    rep_name:       findCol(['المندوب'], has16Schema ? 13 : 11),
-    status:         findCol(['حاله الاعتماد', 'الحال'], has16Schema ? 14 : 12),
-    timestamp:      findCol(['وقت وتاريخ', 'الادراج'], has16Schema ? 15 : 13)
+    line_total: findCol(['المجموع'], has16Schema ? 11 : 9),
+    total_invoice: findCol(['صافي الفاتور'], has16Schema ? 12 : 10),
+    rep_name: findCol(['المندوب'], has16Schema ? 13 : 11),
+    status: findCol(['حاله الاعتماد', 'الحال'], has16Schema ? 14 : 12),
+    timestamp: findCol(['وقت وتاريخ', 'الادراج'], has16Schema ? 15 : 13)
   };
 
   const rows: any[] = [];
@@ -1044,21 +1044,21 @@ function mapGvizTableRows(parsed: any): { headers: string[]; rows: any[] } {
     const cells = headers.map((_, ci) => val(ci));
     rows.push({
       invoice_number: invNum,
-      invoice_date:   val(colIdx.invoice_date),
+      invoice_date: val(colIdx.invoice_date),
       warehouse_name: val(colIdx.warehouse_name),
-      pharmacy_name:  phName,
-      area:           val(colIdx.area),
-      city:           val(colIdx.city),
-      product_name:   prodName,
-      dosage_form:    val(colIdx.dosage_form),
-      quantity:       num(colIdx.quantity),
-      unit_price:     num(colIdx.unit_price),
+      pharmacy_name: phName,
+      area: val(colIdx.area),
+      city: val(colIdx.city),
+      product_name: prodName,
+      dosage_form: val(colIdx.dosage_form),
+      quantity: num(colIdx.quantity),
+      unit_price: num(colIdx.unit_price),
       bonus_quantity: num(colIdx.bonus_quantity),
-      line_total:     num(colIdx.line_total),
-      total_invoice:  num(colIdx.total_invoice),
-      rep_name:       val(colIdx.rep_name),
-      status:         val(colIdx.status),
-      timestamp:      val(colIdx.timestamp),
+      line_total: num(colIdx.line_total),
+      total_invoice: num(colIdx.total_invoice),
+      rep_name: val(colIdx.rep_name),
+      status: val(colIdx.status),
+      timestamp: val(colIdx.timestamp),
       cells
     });
   }
@@ -1477,7 +1477,7 @@ function persistLocalInvoice(payload: any, opts?: { skipSheetCheck?: boolean }):
   if (!opts?.skipSheetCheck) {
     const rows = formatInvoiceToSheetRows(newInv);
     enqueueSheetsSyncJob({ action: 'add_invoice', invoice_number: newInv.invoice_number, pharmacy_name: newInv.pharmacy_name, invoice_date: newInv.invoice_date, rows });
-    flushSheetsSyncOutboxInternal({ keepalive: true }).catch(() => {});
+    flushSheetsSyncOutboxInternal({ keepalive: true }).catch(() => { });
   }
 
   return newInv;
@@ -1503,7 +1503,7 @@ async function persistLocalInvoiceAndSync(payload: any): Promise<Invoice> {
   await Promise.race([
     flushSheetsSyncOutboxInternal({ keepalive: true }),
     new Promise(r => setTimeout(r, 3000))
-  ]).catch(() => {});
+  ]).catch(() => { });
   return newInv;
 }
 
@@ -1622,14 +1622,14 @@ export const api = {
           throw new Error('الاسم أو الرمز السري غير متطابق مع قاعدة البيانات');
         }
 
-      const { password_hash: _ph, username: _un, ...cleanUser } = matchedUser;
-      const sharedGem = extractSharedGeminiKey(sheetUsers);
-      if (sharedGem && !cleanUser.gemini_api_key) {
-        cleanUser.gemini_api_key = sharedGem;
-      }
-      // مسح أي رابط شيت/ويب هوك قديم لمستخدم آخر حتى يعمل المستخدم بصفحته الخاصة فقط
-      localStorage.removeItem('pharma_google_sheet_url');
-      localStorage.removeItem('pharma_webhook_url');
+        const { password_hash: _ph, username: _un, ...cleanUser } = matchedUser;
+        const sharedGem = extractSharedGeminiKey(sheetUsers);
+        if (sharedGem && !cleanUser.gemini_api_key) {
+          cleanUser.gemini_api_key = sharedGem;
+        }
+        // مسح أي رابط شيت/ويب هوك قديم لمستخدم آخر حتى يعمل المستخدم بصفحته الخاصة فقط
+        localStorage.removeItem('pharma_google_sheet_url');
+        localStorage.removeItem('pharma_webhook_url');
 
         const token = 'sheet-jwt-' + Date.now();
         setToken(token);
@@ -1884,7 +1884,7 @@ export const api = {
       return await handleResponse<Invoice[]>(res);
     } catch (err: any) {
       if (isNetworkError(err)) {
-        await api.syncSheetDeletion().catch(() => {});
+        await api.syncSheetDeletion().catch(() => { });
         return getStoredInvoices();
       }
       throw err;
@@ -2083,7 +2083,7 @@ export const api = {
         await Promise.race([
           flushSheetsSyncOutboxInternal({ keepalive: true }),
           new Promise(r => setTimeout(r, 3000))
-        ]).catch(() => {});
+        ]).catch(() => { });
 
         return updated;
       }
@@ -2122,7 +2122,7 @@ export const api = {
         await Promise.race([
           flushSheetsSyncOutboxInternal({ keepalive: true }),
           new Promise(r => setTimeout(r, 3000))
-        ]).catch(() => {});
+        ]).catch(() => { });
 
         return list[idx];
       }
@@ -2159,7 +2159,7 @@ export const api = {
           await Promise.race([
             flushSheetsSyncOutboxInternal({ keepalive: true }),
             new Promise(r => setTimeout(r, 2500))
-          ]).catch(() => {});
+          ]).catch(() => { });
         }
         return;
       }
@@ -2571,7 +2571,7 @@ export const api = {
         await Promise.race([
           flushSheetsSyncOutboxInternal({ keepalive: true }),
           new Promise(r => setTimeout(r, 3500))
-        ]).catch(() => {});
+        ]).catch(() => { });
 
         return { count: created.length, invoices: created, skipped_duplicates: skipped };
       }
@@ -2730,7 +2730,7 @@ export const api = {
         await Promise.race([
           flushSheetsSyncOutboxInternal({ keepalive: true }),
           new Promise(r => setTimeout(r, 4000))
-        ]).catch(() => {});
+        ]).catch(() => { });
 
         return {
           success: true,
@@ -2851,7 +2851,7 @@ export const api = {
         await Promise.race([
           flushSheetsSyncOutboxInternal({ keepalive: true }),
           new Promise(r => setTimeout(r, 3500))
-        ]).catch(() => {});
+        ]).catch(() => { });
 
         return {
           success: true,
@@ -2892,7 +2892,7 @@ export const api = {
     await Promise.race([
       flushSheetsSyncOutboxInternal({ keepalive: true }),
       new Promise(r => setTimeout(r, 3000))
-    ]).catch(() => {});
+    ]).catch(() => { });
   },
 
   async repairGoogleSheet(): Promise<{ success: boolean; message: string }> {
@@ -2927,9 +2927,63 @@ export const api = {
       const data = await res.json().catch(() => null);
       if (!data) return { scriptVersion: 0, isOutdated: false };
       const ver = Number(data.script_version || 1);
-      return { scriptVersion: ver, isOutdated: ver < 10 };
+      return { scriptVersion: ver, isOutdated: ver < 11 };
     } catch {
       return { scriptVersion: 0, isOutdated: false };
+    }
+  },
+
+  async applySheetFilter(
+    filters: {
+      months?: number[];
+      products?: string[];
+      areas?: string[];
+      pharmacies?: string[];
+      status?: string;
+      search?: string;
+      resetStatus?: boolean;
+    },
+    targetSheetId?: string
+  ): Promise<{ success: boolean; script_version?: number; matchedRows?: number; totalRows?: number; tabsUpdated?: number; pivotsUpdated?: number; message: string }> {
+    if (!hasAssignedDatabase(getCurrentUser())) throw new Error(NO_DATABASE_ERROR_MSG);
+    const resolvedSid = extractGoogleSheetId(targetSheetId) || getSavedSheetId();
+    const hookUrl = getSavedWebhookUrl() || getAdminWebhookUrl();
+
+    const validateFilterRes = (parsed: any) => {
+      if (!parsed) throw new Error('تعذر قراءة استجابة Google Apps Script.');
+      if (parsed.success === false) throw new Error(parsed.error || parsed.message || 'تعذر تطبيق الفلتر داخل كوكل شيت');
+      const ver = Number(parsed.script_version || 0);
+      if (ver < 11) {
+        throw new Error(
+          `السكربت المنشور على الشيت هو الإصدار (v${ver || 'قديم'}) ولا يدعم الفلترة الشاملة لجميع الأوراق و Pivot Tables. انسخ كود v11 ← Apps Script ← شغّل testRun ← Deploy → New version.`
+        );
+      }
+    };
+
+    try {
+      const res = await fetchApi('/sheets/apply-filter', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ sheetId: resolvedSid, filters })
+      }, 30000);
+      const data = await handleResponse<any>(res);
+      validateFilterRes(data);
+      return data;
+    } catch (err: any) {
+      if (!isNetworkError(err)) throw err;
+      if (!hookUrl || !hookUrl.startsWith('http')) {
+        throw new Error('يرجى تفعيل رابط Google Apps Script Webhook لتطبيق الفلتر في كوكل شيت.');
+      }
+      const hookRes = await sendWebhookCommand(hookUrl, {
+        action: 'apply_sheet_filter',
+        spreadsheetId: resolvedSid,
+        filters
+      }, 35000);
+      if (hookRes.opaque) {
+        throw new Error('تعذر قراءة استجابة Google Apps Script — تأكد من نشر كود v11 بصلاحية Anyone.');
+      }
+      validateFilterRes(hookRes.parsed);
+      return hookRes.parsed;
     }
   },
 
@@ -3260,7 +3314,7 @@ export const api = {
       const data = await res.json().catch(() => null);
       if (!data) return { scriptVersion: 0, isOutdated: false };
       const ver = Number(data.script_version || 1);
-      return { scriptVersion: ver, isOutdated: ver < 10 };
+      return { scriptVersion: ver, isOutdated: ver < 11 };
     } catch {
       return { scriptVersion: 0, isOutdated: false };
     }

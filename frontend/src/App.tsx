@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { User, Pharmacy, Product, Invoice, KPISummary } from './types';
 import { api, getCurrentUser, removeToken, removeCurrentUser, hasUserDatabase, NO_DATABASE_ERROR_MSG } from './services/api';
 import { Login } from './pages/Login';
+import { ReportFilterProvider } from './context/ReportFilterContext';
 import { Dashboard } from './pages/Dashboard';
 import { VisitsCalendar } from './pages/VisitsCalendar';
 import { AddInvoicePage } from './pages/AddInvoicePage';
@@ -334,6 +335,7 @@ export function App() {
   }
 
   return (
+    <ReportFilterProvider>
     <div className="app-wrapper">
 
       {/* ── Toasts ─────────────────────────────────────────────────────────── */}
@@ -667,7 +669,7 @@ export function App() {
           )}
 
           {hasUserDatabase(currentUser) && activeTab === 'sheets' && (
-            <GoogleSheetsSync onDataChanged={loadData} />
+            <GoogleSheetsSync invoices={invoices} pharmacies={pharmacies} onDataChanged={loadData} />
           )}
 
           {activeTab === 'users' && currentUser?.role === 'admin' && (
@@ -749,6 +751,7 @@ export function App() {
       )}
 
     </div>
+    </ReportFilterProvider>
   );
 }
 

@@ -2,7 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { User, Invoice, KPISummary, Pharmacy } from '../types';
 import { detectDosageFormClient } from '../utils/invoiceTableParser';
 import { DownloadSheetButtons } from '../components/DownloadSheetButtons';
+import { GlobalFilterBar } from '../components/GlobalFilterBar';
 import { resolveAccountSheetId } from '../utils/sheetDownload';
+import { useReportFilter } from '../context/ReportFilterContext';
+import { filterInvoicesByReportFilter } from '../utils/monthFilter';
 import {
   TrendingUp, FileText, Building2, Gift, FilePlus, Calendar,
   Download, CheckCircle2, Clock, AlertCircle, Sparkles
@@ -21,7 +24,12 @@ interface DashboardProps {
 export const Dashboard: React.FC<DashboardProps> = ({
   user, kpis, invoices, pharmacies, onNavigate, onApproveInvoice, onRejectInvoice
 }) => {
-  const pendingInvoices = invoices.filter(i => i.status === 'pending_review');
+  const { filter, hasActiveFilter } = useReportFilter();
+  const filteredInvoices = useMemo(
+    () => filterInvoicesByReportFilter(invoices, filter, pharmacies),
+    [invoices, filter, pharmacies]
+  );
+  const pendingInvoices = filteredInvoices.filter(i => i.status === 'pending_review');
   const isRep = user.role === 'medical_rep';
   const isAdmin = user.role === 'admin';
   const accountSheetId = resolveAccountSheetId(user);
@@ -66,12 +74,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </div>
 
+      {/* ── Global Multi-Page Filter Bar ────────────────────────────────────── */}
+      <div className="mb-4">
+        <GlobalFilterBar
+          invoices={invoices}
+          pharmacies={pharmacies}
+          compactDefault
+          onSheetFilterApplied={r => setSheetDownloadNotice({ type: 'success', text: r.message })}
+          onSheetFilterError={msg => setSheetDownloadNotice({ type: 'error', text: msg })}
+        />
+      </div>
+
       {/* ── KPI Stats Grid ─────────────────────────────────────────────────── */}
       {(() => {
-        const revenue = Number(kpis?.total_sales_amount ?? kpis?.total_revenue ?? 0);
-        const invoicesCount = Number(kpis?.total_invoices ?? 0);
-        const pharmaciesCount = Number(kpis?.total_pharmacies_visited || pharmacies.length || 0);
-        const bonusCount = Number(kpis?.total_bonus_pieces ?? kpis?.total_bonus_given ?? 0);
+        const revenue = hasActiveFilter
+          ? filteredInvoices.reduce((s, i) => s + Number(i.total_sales_amount || 0), 0)
+          : Number(kpis?.total_sales_amount ?? kpis?.total_revenue ?? 0);
+        const invoicesCount = hasActiveFilter
+          ? filteredInvoices.length
+          : Number(kpis?.total_invoices ?? 0);
+        const pharmaciesCount = hasActiveFilter
+          ? new Set(filteredInvoices.map(i => i.pharmacy_id || i.pharmacy_name).filter(Boolean)).size
+          : Number(kpis?.total_pharmacies_visited || pharmacies.length || 0);
+        const bonusCount = hasActiveFilter
+          ? filteredInvoices.reduce((s, i) => s + Number(i.total_bonus_count || 0), 0)
+          : Number(kpis?.total_bonus_pieces ?? kpis?.total_bonus_given ?? 0);
 
         return (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
@@ -144,7 +171,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             tablet: { label: '💊 حبوب وأخرى (Tablets)', amount: 0, qty: 0, color: '#7c3aed' }
           };
 
-          for (const inv of invoices) {
+          for (const inv of filteredInvoices) {
             for (const it of (inv.items || [])) {
               const rawForm = String((it as any).dosage_form || '').trim();
               const form = ['قطرة', 'كريم', 'مرهم', 'حبوب'].includes(rawForm)
@@ -183,7 +210,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <h5 style={{ fontWeight: 800, margin: 0 }}>توزيع المبيعات</h5>
                 <span className="badge badge-purple">
-                  <Sparkles size={12} /> {invoices.length > 0 ? `نسبة حقيقية (${invoices.length} فاتورة)` : 'لا توجد مبيعات بعد'}
+                  <Sparkles size={12} /> {filteredInvoices.length > 0 ? `نسبة حقيقية (${filteredInvoices.length} فاتورة)` : 'لا توجد مبيعات مطابقة'}
                 </span>
               </div>
 

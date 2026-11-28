@@ -1,5 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pharmacy, Invoice } from '../types';
+import { GlobalFilterBar } from '../components/GlobalFilterBar';
+import { useReportFilter } from '../context/ReportFilterContext';
+import { filterInvoicesByReportFilter, normFilterAr } from '../utils/monthFilter';
 import { 
   Building2, Phone, MapPin, UserCheck, Calendar, FileText, 
   TrendingUp, Gift, Plus, ArrowUpRight, CheckCircle2, Search, FilePlus,
@@ -19,13 +22,19 @@ export const PharmacyProfile: React.FC<PharmacyProfileProps> = ({
   onStartInvoiceForPharmacy,
   onScheduleVisit
 }) => {
+  const { filter } = useReportFilter();
   const [selectedPharmacyId, setSelectedPharmacyId] = useState(pharmacies[0]?.id || '');
   const [mobileSelectedPharmacyId, setMobileSelectedPharmacyId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedArea, setSelectedArea] = useState<string>('all');
 
+  const scopedInvoices = useMemo(
+    () => filterInvoicesByReportFilter(invoices, filter, pharmacies),
+    [invoices, filter, pharmacies]
+  );
+
   const currentPharmacy = pharmacies.find(p => p.id === (mobileSelectedPharmacyId || selectedPharmacyId)) || pharmacies[0];
-  const pharmacyInvoices = invoices.filter(i => i.pharmacy_id === currentPharmacy?.id);
+  const pharmacyInvoices = scopedInvoices.filter(i => i.pharmacy_id === currentPharmacy?.id);
 
   const totalSales = pharmacyInvoices.reduce((s, i) => s + Number(i.total_sales_amount || 0), 0);
   const totalPieces = pharmacyInvoices.reduce((s, i) => s + Number(i.total_pieces_count || 0), 0);
@@ -39,11 +48,13 @@ export const PharmacyProfile: React.FC<PharmacyProfileProps> = ({
       p.city.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (p.area && p.area.toLowerCase().includes(searchQuery.toLowerCase()));
     const matchesArea = selectedArea === 'all' || p.area === selectedArea || p.city === selectedArea;
-    return matchesSearch && matchesArea;
+    const matchesGlobalArea = filter.areas.length === 0 || filter.areas.some(a => normFilterAr(p.area || p.city) === normFilterAr(a));
+    return matchesSearch && matchesArea && matchesGlobalArea;
   });
 
   return (
     <div className="animate-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <GlobalFilterBar invoices={invoices} pharmacies={pharmacies} compactDefault showStatusSelect={false} showApplyToSheetButton={false} />
 
       {/* ═════════════════════════════════════════════════════════════════════════ */}
       {/* ── MOBILE VIEW: Dedicated Page Navigation (أشبه بصفحة مستقلة على الموبايل) ─ */}
@@ -297,7 +308,7 @@ export const PharmacyProfile: React.FC<PharmacyProfileProps> = ({
             {/* Pharmacies Mobile Cards List */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {filteredPharmacies.map(ph => {
-                const phInvs = invoices.filter(i => i.pharmacy_id === ph.id);
+                const phInvs = scopedInvoices.filter(i => i.pharmacy_id === ph.id);
                 const phSales = phInvs.reduce((s, i) => s + Number(i.total_sales_amount || 0), 0);
                 const phPieces = phInvs.reduce((s, i) => s + Number(i.total_pieces_count || 0), 0);
 

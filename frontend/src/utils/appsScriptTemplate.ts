@@ -1,14 +1,12 @@
 /**
- * كود Google Apps Script الموحّد المحدّث (الإصدار 10)
+ * كود Google Apps Script الموحّد المحدّث (الإصدار 11)
  * يدعم:
  * 1. ترتيب الأعمدة الموحّد: (المنطقة / المكان = E) قبل (المدينة / المحافظة = F) في جميع الشيتات مع ترحيل آمن دون فقدان البيانات
  * 2. استنساخ أوراق وجداول Pivot Tables تلقائياً من شيت الأدمن القالب إلى جميع شيتات المندوبين عبر PivotTable API
- *    - مصدر بيانات كل Pivot يشير لشيت فواتير المندوب نفسه (ليس شيت الأدمن)
- *    - يُضاف SpreadsheetApp.flush() بعد كل Pivot لتجنب timeout
- *    - تقرير مفصّل لكل شيت: tabsCount, pivotsCount, errorDetails
  * 3. التوجيه المركزي الموحد: أي تعديل في سكربت الأدمن ينعكس على الجميع مع دعم المكتبة (HEAD) وتوحيد عمود D
  * 4. إدارة الشيت الرئيسي (5 أعمدة بما فيها عمود E: اي بي اي جمناي) + تعميم تلقائي عند التعديل اليدوي onEdit
- * 5. حماية الشيت الرئيسي + تلوين المكررات #fee2e2 / #ffffff + حماية النسخة الأصلية عند حذف المكرر
+ * 5. [v11] تطبيق الفلتر (الأشهر + المنتجات + المناطق + الصيدليات) على كوكل شيت وجميع Pivot Tables بدون حذف أي بيانات (apply_sheet_filter)
+ * 6. [v11] تصدير ملف كوكل شيت الكامل نصاً بصيغة Excel XLSX أو PDF (بكل الأوراق و Pivot Tables والتنسيق) بعد الفلترة أو بدونها (export_workbook)
  */
 export const APPS_SCRIPT_THIN_WRAPPER = `// ضع هذا الكود المختصر (مرة واحدة فقط) في شيت المندوب بعد إضافة مشروع سكربت الأدمن كـ Library باسم AdminLib (الوضع: HEAD)
 function onEdit(e) { return AdminLib.onEdit(e); }
@@ -18,7 +16,7 @@ function testRun() { return AdminLib.testRun(); }`;
 
 export const APPS_SCRIPT_V2_CODE = `var SPREADSHEET_ID = '1zKhTz-jI-Fnw3zCh0zywSClIPSuNyyOJRiF_A8yLBFE';
 var ADMIN_USERS_SHEET_ID = '1_CBGFeFrTaw6L_7U1ztdAZ3gJjjVMEpUhE8oyUn-NjI';
-var SCRIPT_VERSION = 10;
+var SCRIPT_VERSION = 11;
 var TEMPLATE_SYNC_GUARD = false;
 
 var DATA_COL_KEYS = [
@@ -1068,6 +1066,604 @@ function findUserRowIndex(data, uMap, targetRowNum, targetName, targetEmail) {
   return -1;
 }
 
+
+var ARABIC_MONTH_WORDS = [
+  'يناير', 'فبراير', 'مارس', 'ابريل', 'مايو', 'يونيو',
+  'يوليو', 'اغسطس', 'سبتمبر', 'اكتوبر', 'نوفمبر', 'ديسمبر'
+];
+
+function extractMonthNumAny(rawVal, dispVal) {
+  if (rawVal instanceof Date) {
+    try {
+      var mNum = Number(Utilities.formatDate(rawVal, 'Asia/Baghdad', 'M'));
+      if (mNum >= 1 && mNum <= 12) return mNum;
+    } catch (e) {}
+  }
+  var ymd = formatYmd(rawVal);
+  if (ymd) {
+    var ymMatch = ymd.match(/^(\\d{4})[-/](\\d{1,2})/);
+    if (ymMatch) {
+      var m2 = Number(ymMatch[2]);
+      if (m2 >= 1 && m2 <= 12) return m2;
+    }
+  }
+  var s = String(dispVal !== undefined && dispVal !== null ? dispVal : (rawVal || '')).trim();
+  if (!s) return 0;
+  var iso = s.match(/(\\d{4})[-/](\\d{1,2})/);
+  if (iso) {
+    var m3 = Number(iso[2]);
+    if (m3 >= 1 && m3 <= 12) return m3;
+  }
+  var dmy = s.match(/^(\\d{1,2})[/-](\\d{1,2})[/-](\\d{2,4})/);
+  if (dmy) {
+    var p1 = Number(dmy[1]), p2 = Number(dmy[2]);
+    var mo = p1 <= 12 && p2 > 12 ? p1 : p2;
+    if (mo >= 1 && mo <= 12) return mo;
+  }
+  if (/^\\d{1,2}$/.test(s)) {
+    var direct = Number(s);
+    if (direct >= 1 && direct <= 12) return direct;
+  }
+  var ns = normAr(s);
+  for (var mi = 0; mi < ARABIC_MONTH_WORDS.length; mi++) {
+    if (ns.indexOf(ARABIC_MONTH_WORDS[mi]) !== -1) return mi + 1;
+  }
+  return 0;
+}
+
+function normalizeFilterPayloadObj(rawFilters) {
+  var src = rawFilters || {};
+  var monthsMap = {};
+  var monthsCount = 0;
+  if (Array.isArray(src.months)) {
+    for (var mi = 0; mi < src.months.length; mi++) {
+      var mn = Number(src.months[mi]);
+      if (mn >= 1 && mn <= 12 && !monthsMap[mn]) {
+        monthsMap[mn] = true;
+        monthsCount++;
+      }
+    }
+  }
+  var prodArMap = {};
+  var prodCompactMap = {};
+  var prodCount = 0;
+  if (Array.isArray(src.products)) {
+    for (var pi = 0; pi < src.products.length; pi++) {
+      var pRaw = String(src.products[pi] || '').trim();
+      if (!pRaw) continue;
+      prodArMap[normAr(pRaw)] = true;
+      prodCompactMap[normProd(pRaw)] = true;
+      prodCount++;
+    }
+  }
+  var areaArMap = {};
+  var areaCount = 0;
+  if (Array.isArray(src.areas)) {
+    for (var ai = 0; ai < src.areas.length; ai++) {
+      var aRaw = String(src.areas[ai] || '').trim();
+      if (!aRaw) continue;
+      areaArMap[normAr(aRaw)] = true;
+      areaCount++;
+    }
+  }
+  var phMap = {};
+  var phCount = 0;
+  if (Array.isArray(src.pharmacies)) {
+    for (var hi = 0; hi < src.pharmacies.length; hi++) {
+      var phRaw = String(src.pharmacies[hi] || '').trim();
+      if (!phRaw) continue;
+      phMap[normPh(phRaw)] = true;
+      phMap[normAr(phRaw)] = true;
+      phCount++;
+    }
+  }
+  var statusVal = String(src.status || 'all').trim();
+  if (statusVal !== 'approved' && statusVal !== 'rejected' && statusVal !== 'pending_review') {
+    statusVal = '';
+  }
+  var searchNorm = normAr(src.search || '');
+  var hasAny = monthsCount > 0 || prodCount > 0 || areaCount > 0 || phCount > 0 || Boolean(statusVal) || Boolean(searchNorm);
+  return {
+    monthsMap: monthsMap,
+    hasMonths: monthsCount > 0,
+    prodArMap: prodArMap,
+    prodCompactMap: prodCompactMap,
+    hasProducts: prodCount > 0,
+    areaArMap: areaArMap,
+    hasAreas: areaCount > 0,
+    phMap: phMap,
+    hasPharmacies: phCount > 0,
+    statusVal: statusVal,
+    hasStatus: Boolean(statusVal),
+    resetStatus: Boolean(src.resetStatus),
+    searchNorm: searchNorm,
+    hasSearch: Boolean(searchNorm),
+    hasAny: hasAny
+  };
+}
+
+function statusCellMatchesFilter(dispStatus, targetStatus) {
+  if (!targetStatus) return true;
+  var ns = normAr(dispStatus);
+  var isAppr = ns.indexOf('معتمد') !== -1 || ns.indexOf('approved') !== -1;
+  var isRej = ns.indexOf('مرفوض') !== -1 || ns.indexOf('rejected') !== -1;
+  if (targetStatus === 'approved') return isAppr;
+  if (targetStatus === 'rejected') return isRej;
+  if (targetStatus === 'pending_review') return !isAppr && !isRej;
+  return true;
+}
+
+function rowMatchesFilter(rawRow, dispRow, colMap, fObj) {
+  if (!fObj.hasAny) return true;
+  if (fObj.hasMonths) {
+    var dc = colMap.invoice_date >= 0 ? colMap.invoice_date : 1;
+    var mNum = extractMonthNumAny(rawRow[dc], dispRow[dc]);
+    if (!mNum || !fObj.monthsMap[mNum]) return false;
+  }
+  if (fObj.hasProducts && colMap.product_name >= 0) {
+    var prVal = String(dispRow[colMap.product_name] || rawRow[colMap.product_name] || '').trim();
+    if (!fObj.prodArMap[normAr(prVal)] && !fObj.prodCompactMap[normProd(prVal)]) return false;
+  }
+  if (fObj.hasAreas) {
+    var phForArea = colMap.pharmacy_name >= 0 ? String(dispRow[colMap.pharmacy_name] || '') : '';
+    var arRaw = colMap.area >= 0 ? String(dispRow[colMap.area] || rawRow[colMap.area] || '').trim() : '';
+    var resolvedAr = arRaw || detectAreaFromPh(phForArea);
+    if (!fObj.areaArMap[normAr(resolvedAr)] && !fObj.areaArMap[normAr(arRaw)]) return false;
+  }
+  if (fObj.hasPharmacies && colMap.pharmacy_name >= 0) {
+    var phCell = String(dispRow[colMap.pharmacy_name] || rawRow[colMap.pharmacy_name] || '').trim();
+    if (!fObj.phMap[normPh(phCell)] && !fObj.phMap[normAr(phCell)]) return false;
+  }
+  if (fObj.hasStatus && colMap.status >= 0) {
+    var stCell = String(dispRow[colMap.status] || rawRow[colMap.status] || '').trim();
+    if (!statusCellMatchesFilter(stCell, fObj.statusVal)) return false;
+  }
+  if (fObj.hasSearch) {
+    var hit = false;
+    for (var c = 0; c < dispRow.length; c++) {
+      if (normAr(dispRow[c]).indexOf(fObj.searchNorm) !== -1) { hit = true; break; }
+    }
+    if (!hit) return false;
+  }
+  return true;
+}
+
+function collectFilterCriteriaForDataSheet(dataSheet, fObj) {
+  var lastRow = dataSheet.getLastRow();
+  var lastCol = Math.max(1, dataSheet.getLastColumn());
+  var headers = lastRow > 0 ? dataSheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0] : getExpectedCols(dataSheet);
+  var colMap = resolveColMap(headers);
+  var result = {
+    headers: headers,
+    colMap: colMap,
+    lastRow: lastRow,
+    lastCol: lastCol,
+    totalRows: Math.max(0, lastRow - 1),
+    matchedRows: Math.max(0, lastRow - 1),
+    keepFlags: [],
+    hideByCol: {}
+  };
+  if (lastRow <= 1) return result;
+
+  var rawVals = dataSheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  var dispVals = dataSheet.getRange(2, 1, lastRow - 1, lastCol).getDisplayValues();
+
+  var seenDate = {}, hideDate = [];
+  var seenProd = {}, hideProd = [];
+  var seenArea = {}, hideArea = [];
+  var seenPh = {}, hidePh = [];
+  var seenSt = {}, hideSt = [];
+
+  var dateCol0 = colMap.invoice_date >= 0 ? colMap.invoice_date : 1;
+  var matched = 0;
+
+  for (var i = 0; i < rawVals.length; i++) {
+    var rawRow = rawVals[i];
+    var dispRow = dispVals[i];
+    var keep = rowMatchesFilter(rawRow, dispRow, colMap, fObj);
+    result.keepFlags.push(keep);
+    if (keep) matched++;
+
+    if (fObj.hasMonths && dateCol0 >= 0 && dateCol0 < dispRow.length) {
+      var dStr = String(dispRow[dateCol0] || '');
+      if (!seenDate[dStr]) {
+        seenDate[dStr] = true;
+        var mVal = extractMonthNumAny(rawRow[dateCol0], dStr);
+        if (!mVal || !fObj.monthsMap[mVal]) hideDate.push(dStr);
+      }
+    }
+    if (fObj.hasProducts && colMap.product_name >= 0 && colMap.product_name < dispRow.length) {
+      var pStr = String(dispRow[colMap.product_name] || '');
+      if (!seenProd[pStr]) {
+        seenProd[pStr] = true;
+        if (!fObj.prodArMap[normAr(pStr)] && !fObj.prodCompactMap[normProd(pStr)]) hideProd.push(pStr);
+      }
+    }
+    if (fObj.hasAreas && colMap.area >= 0 && colMap.area < dispRow.length) {
+      var aStr = String(dispRow[colMap.area] || '');
+      if (!seenArea[aStr]) {
+        seenArea[aStr] = true;
+        if (!fObj.areaArMap[normAr(aStr)]) hideArea.push(aStr);
+      }
+    }
+    if (fObj.hasPharmacies && colMap.pharmacy_name >= 0 && colMap.pharmacy_name < dispRow.length) {
+      var phStr = String(dispRow[colMap.pharmacy_name] || '');
+      if (!seenPh[phStr]) {
+        seenPh[phStr] = true;
+        if (!fObj.phMap[normPh(phStr)] && !fObj.phMap[normAr(phStr)]) hidePh.push(phStr);
+      }
+    }
+    if (fObj.hasStatus && colMap.status >= 0 && colMap.status < dispRow.length) {
+      var stStr = String(dispRow[colMap.status] || '');
+      if (!seenSt[stStr]) {
+        seenSt[stStr] = true;
+        if (!statusCellMatchesFilter(stStr, fObj.statusVal)) hideSt.push(stStr);
+      }
+    }
+  }
+
+  result.matchedRows = matched;
+  if (fObj.hasMonths && dateCol0 >= 0) result.hideByCol[dateCol0 + 1] = hideDate;
+  if (fObj.hasProducts && colMap.product_name >= 0) result.hideByCol[colMap.product_name + 1] = hideProd;
+  if (fObj.hasAreas && colMap.area >= 0) result.hideByCol[colMap.area + 1] = hideArea;
+  if (fObj.hasPharmacies && colMap.pharmacy_name >= 0) result.hideByCol[colMap.pharmacy_name + 1] = hidePh;
+  if (fObj.hasStatus && colMap.status >= 0) result.hideByCol[colMap.status + 1] = hideSt;
+  return result;
+}
+
+function resolveTabFilterColumns(tabHeaders) {
+  var map = { dateCol: -1, monthCol: -1, prodCol: -1, areaCol: -1, phCol: -1, statusCol: -1 };
+  for (var c = 0; c < tabHeaders.length; c++) {
+    var h = normAr(tabHeaders[c]);
+    if (!h) continue;
+    if (h.indexOf('تاريخ الفاتور') !== -1 || h === 'التاريخ' || h.indexOf('تاريخ') !== -1 && h.indexOf('ادراج') === -1) {
+      if (map.dateCol < 0) map.dateCol = c;
+    } else if (h === 'الشهر' || h === 'شهر' || h === 'month') {
+      if (map.monthCol < 0) map.monthCol = c;
+    } else if (h.indexOf('اسم الماد') !== -1 || h.indexOf('الماده الدوائي') !== -1 || h === 'المنتج' || h === 'الصنف') {
+      if (map.prodCol < 0) map.prodCol = c;
+    } else if (h.indexOf('المنطق') !== -1 || h.indexOf('المكان') !== -1) {
+      if (map.areaCol < 0) map.areaCol = c;
+    } else if (h.indexOf('اسم الصيدلي') !== -1 || h === 'الصيدليه' || h === 'الصيدلية') {
+      if (map.phCol < 0) map.phCol = c;
+    } else if (h.indexOf('حاله الاعتماد') !== -1 || h === 'الحاله' || h === 'الحالة') {
+      if (map.statusCol < 0) map.statusCol = c;
+    }
+  }
+  return map;
+}
+
+function collectHideValuesForTabularSheet(tab, tMap, fObj) {
+  var lr = tab.getLastRow();
+  var lc = Math.max(1, tab.getLastColumn());
+  var res = { hasAnyCol: tMap.dateCol >= 0 || tMap.monthCol >= 0 || tMap.prodCol >= 0 || tMap.areaCol >= 0 || tMap.phCol >= 0, hideByCol: {}, keepFlags: [] };
+  if (lr <= 1 || !res.hasAnyCol) return res;
+
+  var rawVals = tab.getRange(2, 1, lr - 1, lc).getValues();
+  var dispVals = tab.getRange(2, 1, lr - 1, lc).getDisplayValues();
+  var mCol = tMap.dateCol >= 0 ? tMap.dateCol : tMap.monthCol;
+  var seenM = {}, hideM = [];
+  var seenP = {}, hideP = [];
+  var seenA = {}, hideA = [];
+  var seenPh = {}, hidePh = [];
+  var seenSt = {}, hideSt = [];
+
+  for (var i = 0; i < rawVals.length; i++) {
+    var rr = rawVals[i], dr = dispVals[i];
+    var keep = true;
+    if (fObj.hasMonths && mCol >= 0) {
+      var md = String(dr[mCol] || '');
+      var mm = extractMonthNumAny(rr[mCol], md);
+      if (!mm || !fObj.monthsMap[mm]) keep = false;
+      if (!seenM[md]) { seenM[md] = true; if (!mm || !fObj.monthsMap[mm]) hideM.push(md); }
+    }
+    if (fObj.hasProducts && tMap.prodCol >= 0) {
+      var pd = String(dr[tMap.prodCol] || '');
+      if (!fObj.prodArMap[normAr(pd)] && !fObj.prodCompactMap[normProd(pd)]) keep = false;
+      if (!seenP[pd]) { seenP[pd] = true; if (!fObj.prodArMap[normAr(pd)] && !fObj.prodCompactMap[normProd(pd)]) hideP.push(pd); }
+    }
+    if (fObj.hasAreas && tMap.areaCol >= 0) {
+      var ad = String(dr[tMap.areaCol] || '');
+      if (!fObj.areaArMap[normAr(ad)]) keep = false;
+      if (!seenA[ad]) { seenA[ad] = true; if (!fObj.areaArMap[normAr(ad)]) hideA.push(ad); }
+    }
+    if (fObj.hasPharmacies && tMap.phCol >= 0) {
+      var phd = String(dr[tMap.phCol] || '');
+      if (!fObj.phMap[normPh(phd)] && !fObj.phMap[normAr(phd)]) keep = false;
+      if (!seenPh[phd]) { seenPh[phd] = true; if (!fObj.phMap[normPh(phd)] && !fObj.phMap[normAr(phd)]) hidePh.push(phd); }
+    }
+    if (fObj.hasStatus && tMap.statusCol >= 0) {
+      var sd = String(dr[tMap.statusCol] || '');
+      if (!statusCellMatchesFilter(sd, fObj.statusVal)) keep = false;
+      if (!seenSt[sd]) { seenSt[sd] = true; if (!statusCellMatchesFilter(sd, fObj.statusVal)) hideSt.push(sd); }
+    }
+    res.keepFlags.push(keep);
+  }
+  if (fObj.hasMonths && mCol >= 0) res.hideByCol[mCol + 1] = hideM;
+  if (fObj.hasProducts && tMap.prodCol >= 0) res.hideByCol[tMap.prodCol + 1] = hideP;
+  if (fObj.hasAreas && tMap.areaCol >= 0) res.hideByCol[tMap.areaCol + 1] = hideA;
+  if (fObj.hasPharmacies && tMap.phCol >= 0) res.hideByCol[tMap.phCol + 1] = hidePh;
+  if (fObj.hasStatus && tMap.statusCol >= 0) res.hideByCol[tMap.statusCol + 1] = hideSt;
+  return res;
+}
+
+function applyBasicFilterToSheet(sheet, lastRow, lastCol, hideByCol, fObj, keepFlags) {
+  if (lastRow <= 1) return;
+  try { sheet.showRows(2, lastRow - 1); } catch (srErr) {}
+  var curFilter = null;
+  try { curFilter = sheet.getFilter(); } catch (gfErr) {}
+
+  if (!fObj.hasAny) {
+    if (curFilter) {
+      try { curFilter.remove(); } catch (rmErr) {}
+    }
+    return;
+  }
+
+  var hasColCriteria = false;
+  for (var colKey in hideByCol) {
+    if (hideByCol[colKey] && hideByCol[colKey].length > 0) {
+      hasColCriteria = true;
+      break;
+    }
+  }
+
+  if (hasColCriteria) {
+    var filterObj = curFilter || sheet.getRange(1, 1, lastRow, lastCol).createFilter();
+    var filterCols = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    for (var fc = 0; fc < filterCols.length; fc++) {
+      var col1 = filterCols[fc];
+      if (col1 > lastCol) continue;
+      if (hideByCol[col1] && hideByCol[col1].length > 0) {
+        var crit = SpreadsheetApp.newFilterCriteria().setHiddenValues(hideByCol[col1]).build();
+        filterObj.setColumnFilterCriteria(col1, crit);
+      } else if (curFilter) {
+        try { filterObj.removeColumnFilterCriteria(col1); } catch (rcErr) {}
+      }
+    }
+  } else if (curFilter) {
+    try { curFilter.remove(); } catch (rm2Err) {}
+  }
+
+  if (fObj.hasSearch && Array.isArray(keepFlags)) {
+    for (var i = 0; i < keepFlags.length; i++) {
+      if (!keepFlags[i]) {
+        try { sheet.hideRows(i + 2); } catch (hrErr) {}
+      }
+    }
+  }
+}
+
+function updatePivotTableFiltersSafe(pt, colMap, hideByCol, fObj) {
+  var controlledCols = {};
+  if (colMap.invoice_date >= 0) controlledCols[colMap.invoice_date + 1] = true;
+  if (colMap.product_name >= 0) controlledCols[colMap.product_name + 1] = true;
+  if (colMap.area >= 0) controlledCols[colMap.area + 1] = true;
+  if (colMap.pharmacy_name >= 0) controlledCols[colMap.pharmacy_name + 1] = true;
+  if ((fObj.hasStatus || fObj.resetStatus) && colMap.status >= 0) controlledCols[colMap.status + 1] = true;
+
+  var existingFilters = typeof pt.getFilters === 'function' ? pt.getFilters() : [];
+  for (var fi = existingFilters.length - 1; fi >= 0; fi--) {
+    try {
+      var srcCol = existingFilters[fi].getSourceDataColumn();
+      if (controlledCols[srcCol]) {
+        existingFilters[fi].remove();
+      }
+    } catch (rmPfErr) {}
+  }
+
+  if (!fObj.hasAny) return;
+
+  for (var colStr in hideByCol) {
+    var targetCol1 = Number(colStr);
+    var hiddenList = hideByCol[colStr];
+    if (targetCol1 > 0 && Array.isArray(hiddenList) && hiddenList.length > 0) {
+      try {
+        var crit = SpreadsheetApp.newFilterCriteria().setHiddenValues(hiddenList).build();
+        pt.addFilter(targetCol1, crit);
+      } catch (addPfErr) {}
+    }
+  }
+  try { if (typeof pt.refreshData === 'function') pt.refreshData(); } catch (rfErr) {}
+}
+
+function applyFiltersToSpreadsheet(ss, rawFilters) {
+  if (!ss) return { success: false, error: 'تعذر فتح ملف كوكل شيت' };
+  var dataSheet = findInvoiceDataSheet(ss);
+  if (!dataSheet || isUsersSheetObj(dataSheet)) {
+    return { success: false, error: 'تعذر العثور على ورقة الفواتير في هذا الشيت' };
+  }
+  var fObj = normalizeFilterPayloadObj(rawFilters);
+  var collected = collectFilterCriteriaForDataSheet(dataSheet, fObj);
+  applyBasicFilterToSheet(dataSheet, collected.lastRow, collected.lastCol, collected.hideByCol, fObj, collected.keepFlags);
+
+  var tabsUpdated = 1;
+  var pivotsUpdated = 0;
+  var allSheets = ss.getSheets();
+  var dataName = dataSheet.getName();
+
+  for (var si = 0; si < allSheets.length; si++) {
+    var tab = allSheets[si];
+    if (tab.getName() === dataName || isUsersSheetObj(tab)) continue;
+    var pts = typeof tab.getPivotTables === 'function' ? tab.getPivotTables() : [];
+    if (pts.length > 0) {
+      for (var pi = 0; pi < pts.length; pi++) {
+        updatePivotTableFiltersSafe(pts[pi], collected.colMap, collected.hideByCol, fObj);
+        pivotsUpdated++;
+      }
+      tabsUpdated++;
+    } else if (tab.getLastRow() > 1 && tab.getLastColumn() > 0) {
+      var tabHeaders = tab.getRange(1, 1, 1, tab.getLastColumn()).getDisplayValues()[0];
+      var tMap = resolveTabFilterColumns(tabHeaders);
+      var tabCol = collectHideValuesForTabularSheet(tab, tMap, fObj);
+      if (tabCol.hasAnyCol) {
+        applyBasicFilterToSheet(tab, tab.getLastRow(), tab.getLastColumn(), tabCol.hideByCol, fObj, tabCol.keepFlags);
+        tabsUpdated++;
+      }
+    }
+  }
+
+  try { if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush(); } catch (flErr) {}
+  return {
+    success: true,
+    script_version: SCRIPT_VERSION,
+    totalRows: collected.totalRows,
+    matchedRows: collected.matchedRows,
+    tabsUpdated: tabsUpdated,
+    pivotsUpdated: pivotsUpdated,
+    filtered: fObj.hasAny,
+    message: fObj.hasAny
+      ? ('تم تطبيق الفلتر في كوكل شيت على ' + collected.matchedRows + ' / ' + collected.totalRows + ' سطر و ' + pivotsUpdated + ' جدول Pivot ضمن ' + tabsUpdated + ' تبويبات بدون حذف أي بيانات ✅')
+      : ('تم إلغاء الفلترة وعرض جميع الصفوف وجداول Pivot Tables بالكامل (' + tabsUpdated + ' تبويبات) ✅')
+  };
+}
+
+function pruneSheetRowsBottomUp(sheet, keepFlags) {
+  if (!sheet || !Array.isArray(keepFlags) || keepFlags.length === 0) return;
+  var deleteRanges = [];
+  var runStart = -1;
+  var runCount = 0;
+  for (var i = 0; i < keepFlags.length; i++) {
+    var rowNum = i + 2;
+    if (!keepFlags[i]) {
+      if (runStart === -1) { runStart = rowNum; runCount = 1; }
+      else { runCount++; }
+    } else if (runStart !== -1) {
+      deleteRanges.push({ start: runStart, count: runCount });
+      runStart = -1;
+      runCount = 0;
+    }
+  }
+  if (runStart !== -1) deleteRanges.push({ start: runStart, count: runCount });
+  for (var d = deleteRanges.length - 1; d >= 0; d--) {
+    sheet.deleteRows(deleteRanges[d].start, deleteRanges[d].count);
+  }
+}
+
+function exportSpreadsheetWorkbookBase64(targetSpreadsheetId, format, rawFilters) {
+  var targetId = extractSheetIdFromUrl(targetSpreadsheetId) || SPREADSHEET_ID;
+  if (!targetId || targetId === ADMIN_USERS_SHEET_ID) {
+    return { success: false, script_version: SCRIPT_VERSION, error: 'معرف الشيت غير صالح للتصدير' };
+  }
+  var fmt = String(format || 'xlsx').toLowerCase() === 'pdf' ? 'pdf' : 'xlsx';
+  var pdfParams = fmt === 'pdf' ? '&portrait=false&size=A4&fitw=true&sheetnames=true&printtitle=true&gridlines=true' : '';
+  var fObj = normalizeFilterPayloadObj(rawFilters);
+
+  if (!fObj.hasAny) {
+    var ssDirect = getTargetSpreadsheet(targetId);
+    var directTitle = (ssDirect && typeof ssDirect.getName === 'function') ? ssDirect.getName() : 'GoogleSheet';
+    var exportDirectUrl = 'https://docs.google.com/spreadsheets/d/' + targetId + '/export?format=' + fmt + pdfParams;
+    var resDirect = UrlFetchApp.fetch(exportDirectUrl, {
+      method: 'get',
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    });
+    var codeDirect = resDirect.getResponseCode();
+    var blobDirect = resDirect.getBlob();
+    var ctDirect = String(blobDirect.getContentType() || '').toLowerCase();
+    if (codeDirect !== 200 || ctDirect.indexOf('text/html') !== -1) {
+      return { success: false, script_version: SCRIPT_VERSION, error: 'فشل تصدير الشيت من كوكل (HTTP ' + codeDirect + ')' };
+    }
+    return {
+      success: true,
+      script_version: SCRIPT_VERSION,
+      filtered: false,
+      format: fmt,
+      mimeType: fmt === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      fileName: directTitle + '.' + fmt,
+      base64: Utilities.base64Encode(blobDirect.getBytes())
+    };
+  }
+
+  var srcFile = DriveApp.getFileById(targetId);
+  var srcTitle = srcFile && typeof srcFile.getName === 'function' ? srcFile.getName() : 'GoogleSheet';
+  var tempFile = srcFile.makeCopy('Temp_Filtered_Export_' + new Date().getTime(), DriveApp.getRootFolder());
+  try {
+    var tempSs = SpreadsheetApp.openById(tempFile.getId());
+    var tempDataSheet = findInvoiceDataSheet(tempSs);
+    var totalRows = 0;
+    var matchedRows = 0;
+    var colMap = {};
+
+    if (tempDataSheet && !isUsersSheetObj(tempDataSheet)) {
+      try { var exFilter = tempDataSheet.getFilter(); if (exFilter) exFilter.remove(); } catch (rfE) {}
+      if (tempDataSheet.getLastRow() > 1) {
+        try { tempDataSheet.showRows(2, tempDataSheet.getLastRow() - 1); } catch (shE) {}
+        var collected = collectFilterCriteriaForDataSheet(tempDataSheet, fObj);
+        totalRows = collected.totalRows;
+        matchedRows = collected.matchedRows;
+        colMap = collected.colMap;
+        pruneSheetRowsBottomUp(tempDataSheet, collected.keepFlags);
+      } else {
+        colMap = resolveColMap(getExpectedCols(tempDataSheet));
+      }
+    }
+
+    var emptyFilterClear = normalizeFilterPayloadObj({ resetStatus: fObj.hasStatus });
+    var tempSheets = tempSs.getSheets();
+    var dataName = tempDataSheet ? tempDataSheet.getName() : '';
+    for (var ti = 0; ti < tempSheets.length; ti++) {
+      var tab = tempSheets[ti];
+      if (tab.getName() === dataName || isUsersSheetObj(tab)) continue;
+      var pts = typeof tab.getPivotTables === 'function' ? tab.getPivotTables() : [];
+      if (pts.length > 0) {
+        for (var pi = 0; pi < pts.length; pi++) {
+          updatePivotTableFiltersSafe(pts[pi], colMap, {}, emptyFilterClear);
+        }
+      } else if (tab.getLastRow() > 1 && tab.getLastColumn() > 0) {
+        try { var tf = tab.getFilter(); if (tf) tf.remove(); } catch (tfe) {}
+        try { tab.showRows(2, tab.getLastRow() - 1); } catch (tshe) {}
+        var row2Formulas = tab.getRange(2, 1, 1, tab.getLastColumn()).getFormulas()[0];
+        var hasFormulaRef = false;
+        for (var fc = 0; fc < row2Formulas.length; fc++) {
+          if (row2Formulas[fc] && String(row2Formulas[fc]).charAt(0) === '=') { hasFormulaRef = true; break; }
+        }
+        if (!hasFormulaRef) {
+          var th = tab.getRange(1, 1, 1, tab.getLastColumn()).getDisplayValues()[0];
+          var tm = resolveTabFilterColumns(th);
+          var tc = collectHideValuesForTabularSheet(tab, tm, fObj);
+          if (tc.hasAnyCol) pruneSheetRowsBottomUp(tab, tc.keepFlags);
+        }
+      }
+    }
+
+    if (tempDataSheet && tempDataSheet.getLastRow() >= 1) {
+      try {
+        var wakeCell = tempDataSheet.getRange(1, 1);
+        wakeCell.setValue(wakeCell.getValue());
+      } catch (wErr) {}
+    }
+    try { if (typeof SpreadsheetApp.flush === 'function') SpreadsheetApp.flush(); } catch (flErr) {}
+    try { Utilities.sleep(1200); } catch (slErr) {}
+
+    var exportUrl = 'https://docs.google.com/spreadsheets/d/' + tempSs.getId() + '/export?format=' + fmt + pdfParams;
+    var res = UrlFetchApp.fetch(exportUrl, {
+      method: 'get',
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    });
+    var respCode = res.getResponseCode();
+    var outBlob = res.getBlob();
+    var outCt = String(outBlob.getContentType() || '').toLowerCase();
+    if (respCode !== 200 || outCt.indexOf('text/html') !== -1) {
+      return { success: false, script_version: SCRIPT_VERSION, error: 'تعذر تصدير النسخة المفلترة (HTTP ' + respCode + ')' };
+    }
+    return {
+      success: true,
+      script_version: SCRIPT_VERSION,
+      filtered: true,
+      totalRows: totalRows,
+      matchedRows: matchedRows,
+      format: fmt,
+      mimeType: fmt === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      fileName: srcTitle + '_مفلتر.' + fmt,
+      base64: Utilities.base64Encode(outBlob.getBytes())
+    };
+  } finally {
+    try { tempFile.setTrashed(true); } catch (trErr) {}
+  }
+}
+
 function doPost(e) {
   try {
     if (!e || !e.postData || !e.postData.contents) {
@@ -1076,6 +1672,22 @@ function doPost(e) {
 
     var payload = JSON.parse(e.postData.contents);
     var actionName = String(payload.action || '').trim();
+
+    if (actionName === 'apply_sheet_filter') {
+      var targetFilterSid = extractSheetIdFromUrl(payload.spreadsheetId) || SPREADSHEET_ID;
+      if (targetFilterSid === ADMIN_USERS_SHEET_ID) {
+        return ContentService.createTextOutput(JSON.stringify({ success: false, script_version: SCRIPT_VERSION, error: 'غير مسموح بتعديل الشيت الرئيسي للمستخدمين' })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var filterSs = getTargetSpreadsheet(targetFilterSid);
+      var filterRes = applyFiltersToSpreadsheet(filterSs, payload.filters || {});
+      return ContentService.createTextOutput(JSON.stringify(filterRes)).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (actionName === 'export_workbook') {
+      var expSid = extractSheetIdFromUrl(payload.spreadsheetId) || SPREADSHEET_ID;
+      var expRes = exportSpreadsheetWorkbookBase64(expSid, payload.format || 'xlsx', payload.filters || {});
+      return ContentService.createTextOutput(JSON.stringify(expRes)).setMimeType(ContentService.MimeType.JSON);
+    }
 
     if (actionName === 'register_user' || actionName === 'add_user' || actionName === 'upsert_user' || actionName === 'seed_users') {
       var usersSheet = getOrCreateUsersSheet(payload.adminSpreadsheetId || payload.spreadsheetId);
@@ -1481,6 +2093,15 @@ function doGet(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
+    if (action === 'export_workbook') {
+      var rawGetFilters = {};
+      if (e && e.parameter && e.parameter.filters) {
+        try { rawGetFilters = JSON.parse(e.parameter.filters); } catch (pfErr) {}
+      }
+      var getExpRes = exportSpreadsheetWorkbookBase64(customId || SPREADSHEET_ID, (e && e.parameter && e.parameter.format) || 'xlsx', rawGetFilters);
+      return ContentService.createTextOutput(JSON.stringify(getExpRes)).setMimeType(ContentService.MimeType.JSON);
+    }
+
     var sheet = getTargetSheet(customId, 'الفواتير');
     if (!sheet) {
       return ContentService.createTextOutput(JSON.stringify({ script_version: SCRIPT_VERSION, headers: [], rows: [] })).setMimeType(ContentService.MimeType.JSON);
@@ -1548,5 +2169,10 @@ function testRun() {
     setupSheet(adminSheet);
     try { fixAdminAreaPivotIfNeeded(getTargetSpreadsheet(SPREADSHEET_ID), adminSheet); } catch (e) {}
   }
-  Logger.log('تم التحقق من الجداول والترقية بنجاح (v' + SCRIPT_VERSION + ').');
+  try { DriveApp.getRootFolder().getName(); } catch (dErr) {}
+  try {
+    var tk = ScriptApp.getOAuthToken();
+    if (tk) UrlFetchApp.fetch('https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=' + encodeURIComponent(tk), { muteHttpExceptions: true });
+  } catch (oErr) {}
+  Logger.log('تم التحقق من الجداول والصلاحيات (Drive + Export + Pivot) والترقية بنجاح (v' + SCRIPT_VERSION + ').');
 }`;

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Pharmacy, Product, Invoice } from '../types';
 import { ARABIC_MONTHS, buildMonthChips, toggleMonth, extractMonthFromDate } from '../utils/monthFilter';
+import { useReportFilterOptional } from '../context/ReportFilterContext';
 import {
   api,
   getCurrentUser,
@@ -149,14 +150,17 @@ export const AddInvoicePage: React.FC<AddInvoicePageProps> = ({
   }, [pharmacies]);
 
   // Upload / OCR state
+  const filterCtx = useReportFilterOptional();
   // ── Multi-Image Batch Upload State ──
   const [batchInvoices, setBatchInvoices] = useState<BatchInvoice[]>([]);
   const [activeBatchIndex, setActiveBatchIndex] = useState<number>(0);
   const [batchSubmitting, setBatchSubmitting] = useState(false);
   const [showBatchReview, setShowBatchReview] = useState(false);
   const [reviewCards, setReviewCards] = useState<BatchInvoiceCard[]>([]);
-  // فلتر الأشهر لرفع الفواتير — فارغ = الكل
-  const [uploadMonthFilter, setUploadMonthFilter] = useState<Set<number>>(new Set());
+  // فلتر الأشهر لرفع الفواتير — يرث الفلتر النشط أو فارغ للكل
+  const [uploadMonthFilter, setUploadMonthFilter] = useState<Set<number>>(
+    () => new Set(filterCtx?.filter?.months || [])
+  );
 
   const [uploadedFile, setUploadedFile]   = useState<File | null>(null);
   const [previewUrl, setPreviewUrl]       = useState<string | null>(null);
@@ -857,6 +861,16 @@ export const AddInvoicePage: React.FC<AddInvoicePageProps> = ({
       return;
     }
 
+    if (uploadMonthFilter.size > 0) {
+      const m = extractMonthFromDate(invoiceDate);
+      if (m === null || !uploadMonthFilter.has(m)) {
+        const allowedNames = Array.from(uploadMonthFilter).sort((a, b) => a - b).map(x => ARABIC_MONTHS[x - 1]).join('، ');
+        const detectedName = m ? ARABIC_MONTHS[m - 1] : 'غير معروف';
+        setError(`تاريخ هذه الفاتورة (${detectedName}) لا يطابق فلتر الأشهر المحدد للرفع (${allowedNames}). اختر "الكل" للسماح برفع كل الأشهر.`);
+        return;
+      }
+    }
+
     if (duplicateInvoice) {
       const proceed = window.confirm(
         `⚠️ تنبيه: فاتورة مكررة!\n\nيوجد فاتورة مسجلة مسبقاً لنفس الصيدلية (${duplicateInvoice.pharmacy_name || 'الصيدلية'}) بتاريخ (${(duplicateInvoice.invoice_date || '').split('T')[0]}) وبنفس كامل الأصناف والكميات.\n\nهل تريد الحفظ رغم ذلك؟`
@@ -912,7 +926,16 @@ export const AddInvoicePage: React.FC<AddInvoicePageProps> = ({
         existingInvoices={invoices}
         onCancel={() => setShowBatchReview(false)}
         onSaveAll={async (updatedCards) => {
-          const payloads = updatedCards.map(c => {
+          const allowedCards = uploadMonthFilter.size > 0
+            ? updatedCards.filter(c => {
+                const m = extractMonthFromDate(c.invoice_date);
+                return m !== null && uploadMonthFilter.has(m);
+              })
+            : updatedCards;
+          if (allowedCards.length === 0) {
+            throw new Error('لا توجد فواتير مطابقة لفلتر الأشهر المحدد للرفع. يرجى اختيار "الكل" أو تعديل تاريخ الفاتورة.');
+          }
+          const payloads = allowedCards.map(c => {
             const cleanPh = (c.pharmacy_name || '').trim();
             const exactPh = availablePharmacies.find(p => p.name.trim().toLowerCase() === cleanPh.toLowerCase());
             return {
@@ -1429,6 +1452,57 @@ export const AddInvoicePage: React.FC<AddInvoicePageProps> = ({
                   )}
                 </div>
               )}
+
+              {/* فلتر الأشهر المسبق للرفع (يعمل مع الفاتورة الفردية أو رفع عدة صور) */}
+              <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 10, padding: '0.55rem 0.75rem', display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#1e3a8a', marginLeft: 4 }}>
+                  📅 السماح برفع صور شهر:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setUploadMonthFilter(new Set())}
+                  style={{
+                    padding: '0.16rem 0.55rem',
+                    borderRadius: 16,
+                    border: `1.5px solid ${uploadMonthFilter.size === 0 ? 'var(--primary)' : '#cbd5e1'}`,
+                    background: uploadMonthFilter.size === 0 ? 'var(--primary)' : 'white',
+                    color: uploadMonthFilter.size === 0 ? 'white' : '#334155',
+                    fontWeight: 800,
+                    fontSize: '0.72rem',
+                    cursor: 'pointer'
+                  }}
+                >
+                  الكل (رفع جميع الفواتير)
+                </button>
+                {ARABIC_MONTHS.map((mLabel, idx) => {
+                  const mNum = idx + 1;
+                  const active = uploadMonthFilter.has(mNum);
+                  return (
+                    <button
+                      type="button"
+                      key={mNum}
+                      onClick={() => setUploadMonthFilter(prev => toggleMonth(prev, mNum))}
+                      style={{
+                        padding: '0.16rem 0.5rem',
+                        borderRadius: 16,
+                        border: `1.5px solid ${active ? '#2563eb' : '#e2e8f0'}`,
+                        background: active ? '#dbeafe' : 'white',
+                        color: active ? '#1d4ed8' : '#475569',
+                        fontWeight: active ? 800 : 600,
+                        fontSize: '0.71rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {mLabel}
+                    </button>
+                  );
+                })}
+                {uploadMonthFilter.size > 0 && (
+                  <span style={{ fontSize: '0.7rem', color: '#b91c1c', fontWeight: 800, width: '100%', marginTop: 2 }}>
+                    ⏭️ سيتم تخطي الصور التي تاريخها خارج ({Array.from(uploadMonthFilter).sort((a, b) => a - b).map(m => ARABIC_MONTHS[m - 1]).join('، ')}) تلقائياً.
+                  </span>
+                )}
+              </div>
 
               {/* Synchronous Separate Hidden Inputs (لا يستدعى click بعد أي await؛ بدون امتدادات تربك أندرويد) */}
               <input

@@ -277,8 +277,86 @@ router.post('/config',
 );
 
 /**
+ * @route   POST /api/v1/sheets/apply-filter
+ * @desc    تطبيق الفلتر (الأشهر، المنتجات، المناطق، الصيدليات، الحالة) على ملف كوكل شيت وجميع التبويبات وجداول Pivot Tables بدون حذف أي بيانات
+ */
+router.post('/apply-filter', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const scope = resolveUserSheetOrReject(req, res);
+    if (!scope) return;
+
+    const requestedSheetId = typeof req.body?.sheetId === 'string' ? req.body.sheetId.trim() : '';
+    const targetSheetId =
+      req.user?.role === 'admin' && /^[a-zA-Z0-9-_]{20,}$/.test(requestedSheetId)
+        ? requestedSheetId
+        : scope.sheetId;
+
+    const result = await GoogleSheetsService.applySheetFilter(
+      targetSheetId,
+      scope.webhookUrl,
+      req.body?.filters || {}
+    );
+    sendSuccess(res, result, result.message);
+  } catch (e) { next(e); }
+});
+
+function parseExportFiltersFromRequest(req: Request): any {
+  if (req.body && typeof req.body === 'object' && req.body.filters && typeof req.body.filters === 'object') {
+    return req.body.filters;
+  }
+  if (typeof req.query.filters === 'string' && req.query.filters.trim()) {
+    try { return JSON.parse(req.query.filters); } catch { /* ignore */ }
+  }
+  const splitList = (val: unknown) =>
+    typeof val === 'string'
+      ? val.split(',').map(s => s.trim()).filter(Boolean)
+      : Array.isArray(val) ? val.map(v => String(v).trim()).filter(Boolean) : [];
+  const months = splitList(req.query.months).map(Number).filter(n => n >= 1 && n <= 12);
+  const products = splitList(req.query.products);
+  const areas = splitList(req.query.areas);
+  const pharmacies = splitList(req.query.pharmacies);
+  const status = typeof req.query.status === 'string' ? req.query.status.trim() : undefined;
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
+  return { months, products, areas, pharmacies, status, search };
+}
+
+/**
+ * @route   POST /api/v1/sheets/export-filtered
+ * @desc    تصدير كامل كوكل شيت نصاً (Excel XLSX أو PDF) شاملاً جميع التبويبات و Pivot Tables بالتنسيق الكامل بعد الفلترة أو بدونها
+ */
+router.post('/export-filtered', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const scope = resolveUserSheetOrReject(req, res);
+    if (!scope) return;
+
+    const requestedSheetId = typeof req.body?.sheetId === 'string' ? req.body.sheetId.trim() : '';
+    const targetSheetId =
+      req.user?.role === 'admin' && /^[a-zA-Z0-9-_]{20,}$/.test(requestedSheetId)
+        ? requestedSheetId
+        : scope.sheetId;
+
+    const rawFmt = String(req.body?.format || 'xlsx').toLowerCase();
+    const format: 'xlsx' | 'pdf' = rawFmt === 'pdf' ? 'pdf' : 'xlsx';
+    const filters = parseExportFiltersFromRequest(req);
+
+    const exported = await GoogleSheetsService.exportWorkbook(targetSheetId, scope.webhookUrl, format, filters);
+
+    const safeLabel = String(req.body?.name || req.user?.fullName || 'sheet')
+      .replace(/[^a-zA-Z0-9\u0621-\u064a_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'sheet';
+    const dateStamp = new Date().toISOString().split('T')[0];
+    const prefix = exported.filtered ? 'تقرير_مفلتر' : 'شيت';
+    const utf8Name = encodeURIComponent(`${prefix}_${safeLabel}_${dateStamp}.${format}`);
+
+    res.setHeader('Content-Type', exported.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="sheet_${dateStamp}.${format}"; filename*=UTF-8''${utf8Name}`);
+    res.send(exported.buffer);
+  } catch (e) { next(e); }
+});
+
+/**
  * @route   GET /api/v1/sheets/export
- * @desc    تنزيل شيت المستخدم الخاص (Excel XLSX أو PDF أو CSV) مباشرة للهاتف والحاسوب مع عزل الصلاحيات
+ * @desc    تنزيل شيت المستخدم الخاص (Excel XLSX أو PDF أو CSV) مباشرة للهاتف والحاسوب مع عزل الصلاحيات ودعم الفلترة الاختيارية
  */
 router.get('/export', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -293,11 +371,41 @@ router.get('/export', async (req: Request, res: Response, next: NextFunction) =>
 
     const rawFmt = String(req.query.format || 'xlsx').toLowerCase();
     const format: 'xlsx' | 'pdf' | 'csv' = rawFmt === 'pdf' ? 'pdf' : rawFmt === 'csv' ? 'csv' : 'xlsx';
-    const exportUrl =
-      format === 'pdf'
-        ? `https://docs.google.com/spreadsheets/d/${targetSheetId}/export?format=pdf&portrait=false&size=A4&fitw=true`
-        : `https://docs.google.com/spreadsheets/d/${targetSheetId}/export?format=${format}`;
+    const filters = parseExportFiltersFromRequest(req);
+    const hasFilter = GoogleSheetsService.hasActiveFilterPayload(filters);
 
+    if (format !== 'csv' && hasFilter) {
+      const exported = await GoogleSheetsService.exportWorkbook(targetSheetId, scope.webhookUrl, format, filters);
+      const safeLabel = String(req.query.name || req.user?.fullName || 'sheet')
+        .replace(/[^a-zA-Z0-9\u0621-\u064a_-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'sheet';
+      const dateStamp = new Date().toISOString().split('T')[0];
+      const utf8Name = encodeURIComponent(`تقرير_مفلتر_${safeLabel}_${dateStamp}.${format}`);
+      res.setHeader('Content-Type', exported.mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="sheet_${dateStamp}.${format}"; filename*=UTF-8''${utf8Name}`);
+      res.send(exported.buffer);
+      return;
+    }
+
+    if (format !== 'csv') {
+      try {
+        const exported = await GoogleSheetsService.exportWorkbook(targetSheetId, scope.webhookUrl, format);
+        const safeLabel = String(req.query.name || req.user?.fullName || 'sheet')
+          .replace(/[^a-zA-Z0-9\u0621-\u064a_-]+/g, '_')
+          .replace(/^_+|_+$/g, '') || 'sheet';
+        const dateStamp = new Date().toISOString().split('T')[0];
+        const utf8Name = encodeURIComponent(`شيت_${safeLabel}_${dateStamp}.${format}`);
+        res.setHeader('Content-Type', exported.mimeType);
+        res.setHeader('Content-Disposition', `attachment; filename="sheet_${dateStamp}.${format}"; filename*=UTF-8''${utf8Name}`);
+        res.send(exported.buffer);
+        return;
+      } catch {
+        sendError(res, 'تعذر تنزيل الشيت من كوكل — تأكد من مشاركة الشيت للعرض (Anyone with link can view).', 502);
+        return;
+      }
+    }
+
+    const exportUrl = `https://docs.google.com/spreadsheets/d/${targetSheetId}/export?format=csv`;
     const gRes = await fetch(exportUrl, { method: 'GET' });
     const ct = gRes.headers.get('content-type') || '';
     if (!gRes.ok || ct.toLowerCase().includes('text/html')) {
@@ -306,20 +414,13 @@ router.get('/export', async (req: Request, res: Response, next: NextFunction) =>
     }
 
     const buf = Buffer.from(await gRes.arrayBuffer());
-    const mime =
-      format === 'pdf'
-        ? 'application/pdf'
-        : format === 'csv'
-          ? 'text/csv; charset=utf-8'
-          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-
     const safeLabel = String(req.query.name || req.user?.fullName || 'sheet')
       .replace(/[^a-zA-Z0-9\u0621-\u064a_-]+/g, '_')
       .replace(/^_+|_+$/g, '') || 'sheet';
     const dateStamp = new Date().toISOString().split('T')[0];
     const utf8Name = encodeURIComponent(`شيت_${safeLabel}_${dateStamp}.${format}`);
 
-    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="sheet_${dateStamp}.${format}"; filename*=UTF-8''${utf8Name}`);
     res.send(buf);
   } catch (e) { next(e); }

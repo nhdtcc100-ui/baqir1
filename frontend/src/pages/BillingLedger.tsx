@@ -4,11 +4,13 @@ import {
   FileText, Download, CheckCircle2, AlertCircle, RefreshCw,
   Eye, Filter, Calendar, Building2, Gift, Search, X, Check, Clock, Trash2, Edit3, Plus, Copy
 } from 'lucide-react';
-import { ARABIC_MONTHS, buildMonthChips, toggleMonth, filterRowsByMonths } from '../utils/monthFilter';
 import { api } from '../services/api';
 import { FloatingModal } from '../components/FloatingModal';
 import { DownloadSheetButtons } from '../components/DownloadSheetButtons';
+import { GlobalFilterBar } from '../components/GlobalFilterBar';
 import { resolveAccountSheetId } from '../utils/sheetDownload';
+import { useReportFilter } from '../context/ReportFilterContext';
+import { filterInvoicesByReportFilter, buildFilterFileSlug } from '../utils/monthFilter';
 import { detectLocalInvoiceDuplicates } from '../utils/duplicateDetector';
 import { detectAreaFromText } from '../utils/invoiceTableParser';
 import { autoDetectDosageForm, getDosageFormBadgeColor } from './BatchReviewTable';
@@ -36,10 +38,8 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
   onAddInvoice,
   onRefresh
 }) => {
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending_review' | 'approved' | 'rejected'>('all');
-  const [pharmacyFilter, setPharmacyFilter] = useState<string>('all');
-  const [searchNumber, setSearchNumber] = useState('');
-  const [selectedMonths, setSelectedMonths] = useState<Set<number>>(new Set());
+  const { filter, hasActiveFilter } = useReportFilter();
+  const [sheetActionNotice, setSheetActionNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Selected Invoice for Full Details & Line Items Modal
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
@@ -214,25 +214,10 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
     }
   };
 
-  const filteredInvoices = invoices.filter(inv => {
-    if (duplicatesOnly && !duplicateInfoMap.get(inv.id)?.isDuplicate) return false;
-    if (statusFilter !== 'all' && inv.status !== statusFilter) return false;
-    if (pharmacyFilter !== 'all' && inv.pharmacy_id !== pharmacyFilter) return false;
-    if (selectedMonths.size > 0) {
-      const dateStr = (inv.invoice_date || '').split('T')[0];
-      const monthNum = parseInt((dateStr.split('-')[1] || '0'), 10);
-      if (!monthNum || !selectedMonths.has(monthNum)) return false;
-    }
-    if (searchNumber) {
-      const q = searchNumber.toLowerCase();
-      const matchNum = inv.invoice_number?.toLowerCase().includes(q);
-      const matchPh = inv.pharmacy_name?.toLowerCase().includes(q);
-      const matchArea = (inv.pharmacy_area || (inv as any).area || '').toLowerCase().includes(q);
-      const matchRep = inv.rep_name?.toLowerCase().includes(q);
-      if (!matchNum && !matchPh && !matchArea && !matchRep) return false;
-    }
-    return true;
-  });
+  const filteredInvoices = React.useMemo(() => {
+    const base = filterInvoicesByReportFilter(invoices, filter, pharmacies);
+    return duplicatesOnly ? base.filter(inv => duplicateInfoMap.get(inv.id)?.isDuplicate) : base;
+  }, [invoices, filter, pharmacies, duplicatesOnly, duplicateInfoMap]);
 
   const totalSales = filteredInvoices.reduce((s, i) => s + Number(i.total_sales_amount || 0), 0);
   const approvedSales = filteredInvoices.filter(i => i.status === 'approved').reduce((s, i) => s + Number(i.total_sales_amount || 0), 0);
@@ -260,7 +245,9 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `تقرير_الفواتير_والمبيعات_${new Date().toISOString().split('T')[0]}.csv`);
+    const slug = buildFilterFileSlug(filter);
+    const fileLabel = slug ? `تقرير_الفواتير_مفلتر_${slug}_${new Date().toISOString().split('T')[0]}.csv` : `تقرير_الفواتير_والمبيعات_${new Date().toISOString().split('T')[0]}.csv`;
+    link.setAttribute('download', fileLabel);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -331,17 +318,18 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
               <span>إضافة فاتورة جديدة</span>
             </button>
           )}
-          <button onClick={handleExportCSV} className="btn-clay btn-secondary">
+          <button onClick={handleExportCSV} className="btn-clay btn-secondary" title="تصدير سريع لجدول الفواتير بصيغة CSV">
             <Download size={18} />
-            <span>تصدير تقرير Excel (CSV)</span>
+            <span>{hasActiveFilter ? 'CSV سريع (مفلتر)' : 'CSV سريع'}</span>
           </button>
           {resolveAccountSheetId(user) && (
             <DownloadSheetButtons
-              compact
               sheetId={resolveAccountSheetId(user)}
               sheetUrl={user.sheet_url}
               accountName={user.full_name}
-              onError={msg => alert(msg)}
+              filters={filter}
+              onSuccess={msg => setSheetActionNotice({ type: 'success', text: msg })}
+              onError={msg => setSheetActionNotice({ type: 'error', text: msg })}
             />
           )}
         </div>
@@ -455,100 +443,19 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
       )}
 
       {/* ── Filter Bar ──────────────────────────────────────────────────────── */}
-      <div className="card" style={{ padding: '1rem 1.25rem' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', alignItems: 'center' }}>
-          <div>
-            <input
-              type="text"
-              className="clay-input"
-              placeholder="🔍 بحث برقم الفاتورة..."
-              value={searchNumber}
-              onChange={(e) => setSearchNumber(e.target.value)}
-            />
-          </div>
+      <GlobalFilterBar
+        invoices={invoices}
+        pharmacies={pharmacies}
+        onSheetFilterApplied={r => setSheetActionNotice({ type: 'success', text: r.message })}
+        onSheetFilterError={msg => setSheetActionNotice({ type: 'error', text: msg })}
+      />
 
-          <div>
-            <select
-              className="clay-input"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
-            >
-              <option value="all">جميع الحالات ({invoices.length})</option>
-              <option value="pending_review">قيد المراجعة والتدقيق</option>
-              <option value="approved">معتمدة</option>
-              <option value="rejected">مرفوضة</option>
-            </select>
-          </div>
-
-          <div>
-            <select
-              className="clay-input"
-              value={pharmacyFilter}
-              onChange={(e) => setPharmacyFilter(e.target.value)}
-            >
-              <option value="all">كل الصيدليات</option>
-              {pharmacies.map(p => (
-                <option key={p.id} value={p.id}>{p.name} ({p.city})</option>
-              ))}
-            </select>
-          </div>
+      {sheetActionNotice && (
+        <div className={sheetActionNotice.type === 'success' ? 'alert-success' : 'alert-danger'} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+          <span>{sheetActionNotice.text}</span>
+          <button onClick={() => setSheetActionNotice(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit' }}><X size={15} /></button>
         </div>
-
-        {/* Month filter chips */}
-        {(() => {
-          const chips = buildMonthChips(invoices.map(inv => inv.invoice_date));
-          if (chips.length === 0) return null;
-          return (
-            <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid var(--gray-100)', display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.78rem', color: 'var(--gray-500)', fontWeight: 700, marginLeft: '0.25rem' }}>
-                <Calendar size={13} style={{ display: 'inline', marginLeft: 4 }} />فلترة الشهر:
-              </span>
-              <button
-                onClick={() => setSelectedMonths(new Set())}
-                style={{
-                  padding: '0.22rem 0.65rem',
-                  borderRadius: 20,
-                  border: `1.5px solid ${selectedMonths.size === 0 ? 'var(--primary)' : 'var(--gray-200)'}`,
-                  background: selectedMonths.size === 0 ? 'var(--primary)' : 'white',
-                  color: selectedMonths.size === 0 ? 'white' : 'var(--gray-600)',
-                  fontWeight: 700,
-                  fontSize: '0.78rem',
-                  cursor: 'pointer'
-                }}
-              >
-                الكل
-              </button>
-              {chips.map(({ month, label, count }) => {
-                const active = selectedMonths.has(month);
-                return (
-                  <button
-                    key={month}
-                    onClick={() => setSelectedMonths(prev => toggleMonth(prev, month))}
-                    style={{
-                      padding: '0.22rem 0.65rem',
-                      borderRadius: 20,
-                      border: `1.5px solid ${active ? 'var(--primary)' : 'var(--gray-200)'}`,
-                      background: active ? '#eff6ff' : 'white',
-                      color: active ? 'var(--primary)' : 'var(--gray-600)',
-                      fontWeight: active ? 800 : 600,
-                      fontSize: '0.78rem',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 4
-                    }}
-                  >
-                    {label}
-                    <span style={{ background: active ? 'var(--primary)' : 'var(--gray-200)', color: active ? 'white' : 'var(--gray-600)', borderRadius: 10, padding: '0 5px', fontSize: '0.7rem', fontWeight: 800 }}>
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })()}
-      </div>
+      )}
 
       {/* ── Table Card ──────────────────────────────────────────────────────── */}
       <div className="card">
