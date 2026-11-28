@@ -1,5 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Pharmacy, Product, Invoice } from '../types';
+import { ARABIC_MONTHS, buildMonthChips, toggleMonth, extractMonthFromDate } from '../utils/monthFilter';
 import {
   api,
   getCurrentUser,
@@ -154,6 +155,8 @@ export const AddInvoicePage: React.FC<AddInvoicePageProps> = ({
   const [batchSubmitting, setBatchSubmitting] = useState(false);
   const [showBatchReview, setShowBatchReview] = useState(false);
   const [reviewCards, setReviewCards] = useState<BatchInvoiceCard[]>([]);
+  // فلتر الأشهر لرفع الفواتير — فارغ = الكل
+  const [uploadMonthFilter, setUploadMonthFilter] = useState<Set<number>>(new Set());
 
   const [uploadedFile, setUploadedFile]   = useState<File | null>(null);
   const [previewUrl, setPreviewUrl]       = useState<string | null>(null);
@@ -763,7 +766,30 @@ export const AddInvoicePage: React.FC<AddInvoicePageProps> = ({
         return item;
       });
 
-      for (const item of updatedBatch) {
+      // ── تطبيق فلتر الأشهر: تخطي الفواتير التي لا تطابق الشهر المحدد ──
+      let filteredBatch = updatedBatch;
+      let skippedCount = 0;
+      if (uploadMonthFilter.size > 0) {
+        filteredBatch = updatedBatch.filter(item => {
+          const m = extractMonthFromDate(item.invoiceDate);
+          if (m === null || !uploadMonthFilter.has(m)) {
+            skippedCount++;
+            return false;
+          }
+          return true;
+        });
+        if (skippedCount > 0) {
+          console.info(`[monthFilter] تم تخطي ${skippedCount} فاتورة لأنها خارج الأشهر المحددة.`);
+        }
+      }
+
+      if (filteredBatch.length === 0) {
+        setError('لا توجد فواتير مطابقة للأشهر المحددة في الفلتر. يرجى تغيير فلتر الشهر أو اختيار "الكل".');
+        setBatchSubmitting(false);
+        return;
+      }
+
+      for (const item of filteredBatch) {
         const distinct = item.pharmacyName.replace(/^(صيدلية|صيدليه|مذخر|ص)\b/gi, '').trim();
         if (!item.pharmacyId && distinct.length < 2) {
           setError(`يرجى تحديد أو كتابة اسم صيدلية صحيح ومميز للفاتورة (${item.invoiceNumber || item.file?.name || 'بدون رقم'})`);
@@ -772,7 +798,7 @@ export const AddInvoicePage: React.FC<AddInvoicePageProps> = ({
         }
       }
 
-      const payloads = updatedBatch.map(item => {
+      const payloads = filteredBatch.map(item => {
         const cleanPhName = item.pharmacyName.trim();
         const exactPh = availablePharmacies.find(p => p.name.trim().toLowerCase() === cleanPhName.toLowerCase());
         return {
@@ -1069,12 +1095,56 @@ export const AddInvoicePage: React.FC<AddInvoicePageProps> = ({
                   style={{ fontWeight: 800, fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: 4 }}
                 >
                   <Sparkles size={14} />
-                  {batchSubmitting ? 'جارِ حفظ الدفعة...' : `حفظ ومزامنة كل الفواتير (${batchInvoices.length}) 🚀`}
+                  {batchSubmitting ? 'جارِ حفظ الدفعة...' : `حفظ ومزامنة ${uploadMonthFilter.size > 0 ? 'المفلترة' : 'كل الفواتير'} (${uploadMonthFilter.size > 0 ? batchInvoices.filter(b => { const m = extractMonthFromDate(b.invoiceDate); return m !== null && uploadMonthFilter.has(m); }).length : batchInvoices.length}) 🚀`}
                 </button>
               )}
             </div>
           </div>
 
+          {/* فلتر الأشهر لرفع الفواتير */}
+          {(() => {
+            const chips = buildMonthChips(batchInvoices.map(b => b.invoiceDate));
+            if (chips.length < 2) return null;
+            return (
+              <div style={{ marginBottom: '0.5rem', display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center', paddingBottom: '0.6rem', borderBottom: '1px solid #bfdbfe' }}>
+                <span style={{ fontSize: '0.78rem', color: '#1e40af', fontWeight: 700 }}>📅 رفع شهر محدد فقط:</span>
+                <button
+                  onClick={() => setUploadMonthFilter(new Set())}
+                  style={{
+                    padding: '0.2rem 0.6rem', borderRadius: 20,
+                    border: `1.5px solid ${uploadMonthFilter.size === 0 ? '#2563eb' : '#bfdbfe'}`,
+                    background: uploadMonthFilter.size === 0 ? '#2563eb' : 'white',
+                    color: uploadMonthFilter.size === 0 ? 'white' : '#1e40af',
+                    fontWeight: 700, fontSize: '0.76rem', cursor: 'pointer'
+                  }}
+                >الكل</button>
+                {chips.map(({ month, label, count }) => {
+                  const active = uploadMonthFilter.has(month);
+                  return (
+                    <button key={month}
+                      onClick={() => setUploadMonthFilter(prev => toggleMonth(prev, month))}
+                      style={{
+                        padding: '0.2rem 0.6rem', borderRadius: 20,
+                        border: `1.5px solid ${active ? '#2563eb' : '#bfdbfe'}`,
+                        background: active ? '#eff6ff' : 'white',
+                        color: active ? '#2563eb' : '#1e40af',
+                        fontWeight: active ? 800 : 600, fontSize: '0.76rem', cursor: 'pointer',
+                        display: 'flex', alignItems: 'center', gap: 4
+                      }}
+                    >
+                      {label}
+                      <span style={{ background: active ? '#2563eb' : '#bfdbfe', color: 'white', borderRadius: 10, padding: '0 5px', fontSize: '0.68rem', fontWeight: 800 }}>{count}</span>
+                    </button>
+                  );
+                })}
+                {uploadMonthFilter.size > 0 && (
+                  <span style={{ fontSize: '0.74rem', color: '#dc2626', fontWeight: 700 }}>
+                    ⚠️ سيتم رفع فواتير الأشهر المحددة فقط
+                  </span>
+                )}
+              </div>
+            );
+          })()}
           {/* Carousel / Tabs for each invoice in the batch */}
           <div style={{ display: 'flex', gap: '0.75rem', overflowX: 'auto', paddingBottom: '0.5rem' }}>
             {batchInvoices.map((bItem, idx) => {
@@ -1111,6 +1181,17 @@ export const AddInvoicePage: React.FC<AddInvoicePageProps> = ({
                       <Trash2 size={13} />
                     </button>
                   </div>
+
+                  {uploadMonthFilter.size > 0 && (() => {
+                    const m = extractMonthFromDate(bItem.invoiceDate);
+                    const willSkip = m === null || !uploadMonthFilter.has(m);
+                    if (!willSkip) return null;
+                    return (
+                      <span style={{ fontSize: '0.65rem', color: '#dc2626', fontWeight: 800, background: '#fee2e2', borderRadius: 6, padding: '1px 5px' }}>
+                        ⏭ خارج الفلتر
+                      </span>
+                    );
+                  })()}
 
                   <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--gray-800)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {bItem.pharmacyName || (bItem.status === 'error' ? 'فشل القراءة' : 'صيدلية قيد القراءة...')}

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api, getPendingSheetsOutbox, getCurrentUser } from '../services/api';
+import { buildMonthChips, toggleMonth, filterRowsByMonths } from '../utils/monthFilter';
+import { buildCsvBlobFromRows, triggerBlobDownload } from '../utils/sheetDownload';
 import {
   FileSpreadsheet, ExternalLink, RefreshCw, UploadCloud,
   CheckCircle2, AlertCircle, Copy, Check, Settings,
@@ -44,6 +46,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
   const [webhookInput, setWebhookInput] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedSheetMonths, setSelectedSheetMonths] = useState<Set<number>>(new Set());
   const [showCodeGuide, setShowCodeGuide] = useState(false);
   const [outboxCount, setOutboxCount] = useState(() => getPendingSheetsOutbox().length);
   const [skippedNotices, setSkippedNotices] = useState<Array<{ id?: string; invoice_number: string; pharmacy_name: string; invoice_date: string; reason: string }>>([]);
@@ -296,6 +299,11 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
   const rowsWithIndex = useMemo(() => rows.map((row, rowIndex) => ({ row, rowIndex })), [rows]);
 
   const filteredRowsWithIndex = rowsWithIndex.filter(({ row: r }) => {
+    if (selectedSheetMonths.size > 0) {
+      const dateStr = String(r.invoice_date || '').split('T')[0];
+      const monthNum = parseInt((dateStr.split('-')[1] || '0'), 10);
+      if (!monthNum || !selectedSheetMonths.has(monthNum)) return false;
+    }
     if (!searchTerm.trim()) return true;
     const s = searchTerm.toLowerCase();
     const cellMatch = Array.isArray(r.cells) && r.cells.some((c: any) => String(c || '').toLowerCase().includes(s));
@@ -785,18 +793,82 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ onDataChange
             </span>
           </div>
 
-          <div style={{ position: 'relative', width: 'min(100%, 280px)' }}>
-            <Search size={16} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--gray-400)' }} />
-            <input
-              type="text"
-              className="clay-input"
-              placeholder="بحث في كافة أعمدة كوكل شيت..."
-              style={{ width: '100%', paddingRight: '2rem', fontSize: '0.82rem' }}
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-            />
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            {selectedSheetMonths.size > 0 && (
+              <button
+                onClick={() => {
+                  const monthLabels = Array.from(selectedSheetMonths).sort((a, b) => a - b).map(m => ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'][m - 1]).join('_');
+                  const headers = dynamicHeaders.length > 0 ? dynamicHeaders : ['رقم الفاتورة','تاريخ الفاتورة','الصيدلية'];
+                  const csvRows = filteredRows.map(r => {
+                    if (Array.isArray(r.cells) && r.cells.length > 0) return r.cells;
+                    return headers.map((_h, i) => {
+                      const vals = [r.invoice_number, r.invoice_date, r.warehouse_name, r.pharmacy_name, r.area, r.city, r.product_name, r.dosage_form, r.quantity, r.unit_price, r.bonus_quantity, r.line_total, r.total_invoice, r.rep_name, r.status, r.timestamp];
+                      return vals[i] ?? '';
+                    });
+                  });
+                  const blob = buildCsvBlobFromRows(headers, csvRows);
+                  triggerBlobDownload(blob, `فواتير_مفلترة_${monthLabels}_${new Date().toISOString().split('T')[0]}.csv`);
+                }}
+                className="btn-clay btn-secondary btn-sm"
+                style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 800, fontSize: '0.78rem', color: '#059669', borderColor: '#059669' }}
+                title="تنزيل الصفوف المفلترة فقط كـ CSV"
+              >
+                <DownloadCloud size={14} /> تنزيل المفلتر CSV
+              </button>
+            )}
+            <div style={{ position: 'relative', width: 'min(100%, 280px)' }}>
+              <Search size={16} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--gray-400)' }} />
+              <input
+                type="text"
+                className="clay-input"
+                placeholder="بحث في كافة أعمدة كوكل شيت..."
+                style={{ width: '100%', paddingRight: '2rem', fontSize: '0.82rem' }}
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+              />
+            </div>
           </div>
         </div>
+
+        {/* Month filter chips for Sheet */}
+        {rows.length > 0 && (() => {
+          const chips = buildMonthChips(rows.map(r => r.invoice_date));
+          if (chips.length === 0) return null;
+          return (
+            <div style={{ marginBottom: '0.75rem', display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.78rem', color: 'var(--gray-500)', fontWeight: 700 }}>📅 فلترة الشهر:</span>
+              <button
+                onClick={() => setSelectedSheetMonths(new Set())}
+                style={{
+                  padding: '0.22rem 0.65rem', borderRadius: 20,
+                  border: `1.5px solid ${selectedSheetMonths.size === 0 ? 'var(--primary)' : 'var(--gray-200)'}`,
+                  background: selectedSheetMonths.size === 0 ? 'var(--primary)' : 'white',
+                  color: selectedSheetMonths.size === 0 ? 'white' : 'var(--gray-600)',
+                  fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer'
+                }}
+              >الكل</button>
+              {chips.map(({ month, label, count }) => {
+                const active = selectedSheetMonths.has(month);
+                return (
+                  <button key={month}
+                    onClick={() => setSelectedSheetMonths(prev => toggleMonth(prev, month))}
+                    style={{
+                      padding: '0.22rem 0.65rem', borderRadius: 20,
+                      border: `1.5px solid ${active ? 'var(--primary)' : 'var(--gray-200)'}`,
+                      background: active ? '#eff6ff' : 'white',
+                      color: active ? 'var(--primary)' : 'var(--gray-600)',
+                      fontWeight: active ? 800 : 600, fontSize: '0.78rem', cursor: 'pointer',
+                      display: 'flex', alignItems: 'center', gap: 4
+                    }}
+                  >
+                    {label}
+                    <span style={{ background: active ? 'var(--primary)' : 'var(--gray-200)', color: active ? 'white' : 'var(--gray-600)', borderRadius: 10, padding: '0 5px', fontSize: '0.7rem', fontWeight: 800 }}>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {loading ? (
           <div style={{ textAlign: 'center', padding: '3rem' }}>

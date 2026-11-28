@@ -4,6 +4,7 @@ import {
   FileText, Download, CheckCircle2, AlertCircle, RefreshCw,
   Eye, Filter, Calendar, Building2, Gift, Search, X, Check, Clock, Trash2, Edit3, Plus, Copy
 } from 'lucide-react';
+import { ARABIC_MONTHS, buildMonthChips, toggleMonth, filterRowsByMonths } from '../utils/monthFilter';
 import { api } from '../services/api';
 import { FloatingModal } from '../components/FloatingModal';
 import { DownloadSheetButtons } from '../components/DownloadSheetButtons';
@@ -38,6 +39,7 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending_review' | 'approved' | 'rejected'>('all');
   const [pharmacyFilter, setPharmacyFilter] = useState<string>('all');
   const [searchNumber, setSearchNumber] = useState('');
+  const [selectedMonths, setSelectedMonths] = useState<Set<number>>(new Set());
 
   // Selected Invoice for Full Details & Line Items Modal
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
@@ -216,6 +218,11 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
     if (duplicatesOnly && !duplicateInfoMap.get(inv.id)?.isDuplicate) return false;
     if (statusFilter !== 'all' && inv.status !== statusFilter) return false;
     if (pharmacyFilter !== 'all' && inv.pharmacy_id !== pharmacyFilter) return false;
+    if (selectedMonths.size > 0) {
+      const dateStr = (inv.invoice_date || '').split('T')[0];
+      const monthNum = parseInt((dateStr.split('-')[1] || '0'), 10);
+      if (!monthNum || !selectedMonths.has(monthNum)) return false;
+    }
     if (searchNumber) {
       const q = searchNumber.toLowerCase();
       const matchNum = inv.invoice_number?.toLowerCase().includes(q);
@@ -486,6 +493,61 @@ export const BillingLedger: React.FC<BillingLedgerProps> = ({
             </select>
           </div>
         </div>
+
+        {/* Month filter chips */}
+        {(() => {
+          const chips = buildMonthChips(invoices.map(inv => inv.invoice_date));
+          if (chips.length === 0) return null;
+          return (
+            <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid var(--gray-100)', display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.78rem', color: 'var(--gray-500)', fontWeight: 700, marginLeft: '0.25rem' }}>
+                <Calendar size={13} style={{ display: 'inline', marginLeft: 4 }} />فلترة الشهر:
+              </span>
+              <button
+                onClick={() => setSelectedMonths(new Set())}
+                style={{
+                  padding: '0.22rem 0.65rem',
+                  borderRadius: 20,
+                  border: `1.5px solid ${selectedMonths.size === 0 ? 'var(--primary)' : 'var(--gray-200)'}`,
+                  background: selectedMonths.size === 0 ? 'var(--primary)' : 'white',
+                  color: selectedMonths.size === 0 ? 'white' : 'var(--gray-600)',
+                  fontWeight: 700,
+                  fontSize: '0.78rem',
+                  cursor: 'pointer'
+                }}
+              >
+                الكل
+              </button>
+              {chips.map(({ month, label, count }) => {
+                const active = selectedMonths.has(month);
+                return (
+                  <button
+                    key={month}
+                    onClick={() => setSelectedMonths(prev => toggleMonth(prev, month))}
+                    style={{
+                      padding: '0.22rem 0.65rem',
+                      borderRadius: 20,
+                      border: `1.5px solid ${active ? 'var(--primary)' : 'var(--gray-200)'}`,
+                      background: active ? '#eff6ff' : 'white',
+                      color: active ? 'var(--primary)' : 'var(--gray-600)',
+                      fontWeight: active ? 800 : 600,
+                      fontSize: '0.78rem',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4
+                    }}
+                  >
+                    {label}
+                    <span style={{ background: active ? 'var(--primary)' : 'var(--gray-200)', color: active ? 'white' : 'var(--gray-600)', borderRadius: 10, padding: '0 5px', fontSize: '0.7rem', fontWeight: 800 }}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
       </div>
 
       {/* ── Table Card ──────────────────────────────────────────────────────── */}
