@@ -191,7 +191,7 @@ export const GlobalFilterBar: React.FC<GlobalFilterBarProps> = ({
 
       {hasActiveFilter && (
         <div style={{ fontSize: '0.76rem', color: '#1e40af', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <span>🎯 الفلتر النشط على العرض وملف Excel (+Pivot):</span>
+          <span>🎯 الفلتر النشط على التطبيق وتنزيل الشيت المفلتر (Excel / PDF):</span>
           <span style={{ background: '#dbeafe', padding: '2px 8px', borderRadius: 12 }}>{summaryTag}</span>
         </div>
       )}

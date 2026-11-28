@@ -432,7 +432,7 @@ export const GoogleSheetsSync: React.FC<GoogleSheetsSyncProps> = ({ invoices = [
               📲 تنزيل شيت حسابك على الهاتف ({getCurrentUser()?.full_name || 'حسابي'})
             </div>
             <div style={{ fontSize: '0.76rem', color: '#047857', marginTop: 2 }}>
-              نزّل ملف كوكل شيت الخاص بك بجميع أوراقه بصيغة Excel أو PDF (يدعم الفلترة النشطة + Pivot Tables) أو CSV كوكل شيت الخام أو شاركه للهاتف.
+              نزّل ملف كوكل شيت الخاص بك بجميع أوراقه بصيغة Excel أو PDF (يدعم الفلترة النشطة + Pivot Tables) أو شاركه مباشرة إلى الهاتف.
             </div>
           </div>
           <DownloadSheetButtons
